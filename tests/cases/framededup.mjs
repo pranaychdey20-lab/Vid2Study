@@ -7,6 +7,23 @@ const W = 160, H = 90;
 const slide = (lines) => { const g = new Uint8Array(W * H).fill(240); for (const y of lines) for (let x = 10; x < 100; x++) { g[y * W + x] = 20; g[(y + 1) * W + x] = 20; } return g; };
 const face = (g, v) => { const o = g.slice(); for (let y = 60; y < 88; y++) for (let x = 120; x < 158; x++) o[y * W + x] = (x + y + v) % 2 ? 30 : 220; return o; };
 
+// A local formula update on a shared slide template can fall below the whole-frame threshold.
+{
+  const before = slide([5, 35, 65]);
+  const after = before.slice();
+  const mask = new Uint8Array(W * H);
+  for (let y = 40; y < 44; y++) for (let x = 46; x < 76; x++) {
+    after[y * W + x] = 20;
+    mask[y * W + x] = 1;
+  }
+  assert.ok(sc.changedFraction(before, after) < 0.05);
+  const det = new sc.SceneDetector();
+  assert.equal(det.push(0, before), 0);
+  assert.equal(det.push(2, after), null);
+  assert.equal(det.push(4, after), 4);
+  assert.equal(sc.hasSlideChange(before, after, 0.05, 24, mask), false);
+}
+
 // ---- motion mask: a webcam box that moves all the time is learned and ignored
 {
   const mm = new sc.MotionMask(W, H);

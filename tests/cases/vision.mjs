@@ -90,6 +90,74 @@ console.log('vision helpers ok');
 }
 
 // ---- the whole flow with a seeded draft: 60 frames of a story video
+{
+  const key = 'mixed-slide-maths';
+  const settings = normalizeSettings({
+    providers: [{ id: 'g', type: 'gemini', name: 'G', apiKey: 'k', baseUrl: 'x' }],
+    strong: { provider: 'g', model: 'BIG' }, vision: { provider: 'g', model: 'LITE' },
+    writerImages: 0, useVision: true, practiceQuestions: false, researchReferences: false,
+    webSearch: false
+  });
+  const patch = String.raw`P_i=\{I(i+k)\mid k\in[-f,f]^2\}`;
+  const distance = String.raw`d(i,j)=\sum_k\alpha(k)(I(i+k)-I(j+k))^2`;
+  const weight = String.raw`w(i,j)=\frac{e^{-d(i,j)/h^2}}{\sum_{k\in N}e^{-d(i,k)/h^2}}`;
+  const hard = String.raw`\hat c_j=\begin{cases}c_j&\text{if }|c_j|\ge T\\0&\text{if }|c_j|<T\end{cases}`;
+  const soft = String.raw`\hat c_j=\begin{cases}\operatorname{sign}(c_j)(|c_j|-T)&\text{if }|c_j|\ge T\\0&\text{if }|c_j|<T\end{cases}`;
+  const videos = [
+    { title: 'Non-Local Means', start: 0, end: 600, time: '00:00' },
+    { title: 'Wavelets', start: 600, end: 900, time: '10:00' }
+  ];
+  const frames = [10, 20, 610].map((t, i) => ({ index: i + 1, t, filename: `slide${i + 1}.png`, h: '0'.repeat(64) }));
+  const ocr = {
+    1: { text: 'Non-Local Means\nPatch neighborhood diagram', words: 6 },
+    2: { text: 'Non-Local Means\nOriginal image\nNoisy image\nDenoised image', words: 9 },
+    3: { text: 'Wavelets\nLow pass filter\nHigh pass filter', words: 7 }
+  };
+  const kind = Object.fromEntries(frames.map(frame => [frame.index, { kinds: ['diagram'], blank: false }]));
+  for (const frame of frames) await putFrame(`${key}/${frame.filename}`, new Blob(['lecture frame']));
+  const segments = videos.map(video => ({ start: video.start, end: video.end - 1, text: 'The lecture explains ' + video.title }));
+  await putDraft({ key, engine: 'local', warnings: [], ocr, kind, vis: {}, chunkNotes: {}, parts: {}, usage: {},
+    segments, scan: { frames, duration: 900 }, technical: true });
+  const display = tex => `$$\n${tex}\n$$`;
+  const wrong = 'Soft thresholding multiplies the coefficients by 0.2.';
+  failures.push(
+    { task: 'DESCRIBE', model: 'LITE', prompt: /video "Non-Local Means"/, reply: JSON.stringify({ frames: [
+      { id: 'F1', keep: true, kind: 'diagram', presentation: 'source_example' },
+      { id: 'F2', keep: false, kind: 'slide', equations: [patch, distance, weight] }
+    ] }) },
+    { task: 'DESCRIBE', model: 'LITE', prompt: /video "Wavelets"/, reply: JSON.stringify({ frames: [
+      { id: 'F3', keep: true, kind: 'diagram', presentation: 'source_example', equations: [hard, soft] }
+    ] }) },
+    { task: 'WRITE', model: 'BIG', reply: [
+      '## Overview', '- Learn denoising', '## Detailed notes', '### Non-Local Means (00:10)',
+      'Non-Local Means compares image patches.', '### Wavelets (10:10)', wrong, 'MISSING_DETAILS: NO'
+    ].join('\n') },
+    { task: 'WRITE_CONTINUE', model: 'BIG', reply: [
+      '### Non-Local Means (00:10)', 'The patch distance determines normalized weights.',
+      display(patch), display(distance), display(weight), '### Wavelets (10:10)', `<!--REPLACE: ${wrong}-->`,
+      'Hard thresholding retains large coefficients. Soft thresholding shrinks them by the threshold.',
+      display(hard), display(soft), 'MISSING_DETAILS: NO'
+    ].join('\n') }
+  );
+  try {
+    calls.length = 0;
+    await lp.runLocalPipeline({ mode: 'video', key, title: 'Denoising', course: 'C', settings, videos, singleWrite: true,
+      signal: new AbortController().signal, onProgress() {} });
+    const result = await getResult(key);
+    const ask = calls.find(call => call.task === 'WRITE');
+    const repair = calls.find(call => call.task === 'WRITE_CONTINUE');
+    assert.match(ask.attached, /EQUATIONS TRANSCRIBED FROM SLIDES/);
+    for (const [tex, source] of [[patch, 'F2'], [distance, 'F2'], [weight, 'F2'], [hard, 'F3'], [soft, 'F3']]) {
+      assert.ok(repair.prompt.includes(`shown in ${source}: $$${tex}$$`));
+      assert.ok(result.summary_markdown.includes(tex), tex);
+    }
+    assert.doesNotMatch(result.summary_markdown, /multiplies the coefficients by 0.2|<!--REPLACE/);
+    assert.deepEqual(result.frames.map(frame => frame.index).sort(), [1, 2, 3]);
+    assert.deepEqual(result.coverage.flatMap(report => report.unmatched), []);
+  } finally { failures.splice(-4); }
+}
+
+// ---- the whole flow with a seeded draft: 60 frames of a story video
 const settings = normalizeSettings({
   providers: [{ id: 'g', type: 'gemini', name: 'G', apiKey: 'k', baseUrl: 'x' }],
   strong: { provider: 'g', model: 'BIG' }, cheap: { provider: 'g', model: 'small' }, vision: { provider: 'g', model: 'LITE' },
