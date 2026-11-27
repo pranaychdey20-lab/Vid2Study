@@ -6,7 +6,7 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext:
 const assert = (await import('node:assert')).default;
 const lp = await import('./lib/local-pipeline.js');
 const { getResult, putDraft, putFrame, getFrame } = await import('./lib/db.js');
-const { calls } = await import('./lib/llm.js');
+const { calls, failures } = await import('./lib/llm.js');
 const { normalizeSettings } = await import('./lib/settings.js');
 globalThis.fetch = async () => { throw new Error('offline'); };
 
@@ -37,8 +37,57 @@ assert.equal(lp.readVerdicts('{"frames":[{"id":"F1","kind":"other","info":0}]}',
 const F = (i, t, o = {}) => ({ index: i, t, words: 0, text: '', kinds: [], h: '0'.repeat(64), mh: '0'.repeat(64), eb: '1'.repeat(576), ...o });
 assert.equal(lp.mergeRepeats([F(1, 0), F(2, 30)], 12, { boards: false }).length, 2, 'two paintings are never merged by their picture');
 assert.ok(lp.mergeRepeats([F(1, 0), F(2, 30)], 12).length < 2, 'technical boards still are');
+const comparison = { text: 'Median filter\nThe original\nFiltered with the median_filter', words: 10, kinds: ['diagram'] };
+assert.equal(lp.mergeRepeats([F(1, 0, comparison), F(2, 30, comparison)]).length, 2, 'shared comparison labels and a coarse hash do not prove that image panels match');
+assert.equal(lp.isSourceExample({ text: 'The neighborhoods of the original image and filtered image are represented by two matrices.' }), false);
 assert.ok(lp.fitTranscript(Array.from({ length: 100 }, (_, i) => ({ start: i, end: i + 1, text: 'word '.repeat(40) })), 500).length < 100);
 console.log('vision helpers ok');
+
+// A real filter comparison stays even when the writer has no image slots and marks it as redrawn.
+{
+  const key = 'source-example';
+  const settings = normalizeSettings({
+    providers: [{ id: 'g', type: 'gemini', name: 'G', apiKey: 'k', baseUrl: 'x' }],
+    strong: { provider: 'g', model: 'BIG' }, vision: { provider: 'g', model: 'LITE' },
+    writerImages: 0, useVision: true, practiceQuestions: false, researchReferences: false, webSearch: false
+  });
+  const frames = [
+    { index: 1, t: 180, filename: 'median.png', h: '0'.repeat(64) },
+    { index: 2, t: 185, filename: 'demo.png', h: '0'.repeat(64) },
+    { index: 3, t: 190, filename: 'matrix.png', h: '1'.repeat(64) }
+  ];
+  for (const frame of frames) await putFrame(`${key}/${frame.filename}`, new Blob(['original lecture frame']));
+  const ocr = {
+    1: { text: 'Median Filter\nThe original\nFiltered with the median_filter', words: 9 },
+    2: { text: 'Experimental result', words: 2 },
+    3: { text: 'Median filter window', words: 3 }
+  };
+  const kind = Object.fromEntries(frames.map(f => [f.index, { kinds: [], blank: false }]));
+  const segments = [{ start: 170, end: 200, text: 'The median filter removes impulse noise from the original image.' }];
+  await putDraft({ key, engine: 'local', warnings: [], ocr, kind, vis: {}, chunkNotes: {}, parts: {}, usage: {}, segments,
+    scan: { frames, duration: 240 }, technical: true });
+  failures.push(
+    { task: 'DESCRIBE', model: 'LITE', reply: JSON.stringify({ frames: [
+      { id: 'F1', keep: false, presentation: 'reproducible', kind: 'slide', info: 1 },
+      { id: 'F2', keep: true, presentation: 'source_example', kind: 'photo', info: 2, caption: 'Photographs of the real experiment' },
+      { id: 'F3', keep: true, presentation: 'reproducible', kind: 'table', info: 9 }
+    ] }) },
+    { task: 'WRITE', model: 'BIG', reply: [
+      '## Overview', '- Learn filtering', '## Detailed notes', '### Median Filter (03:00)', '- The median removes impulse noise.',
+      '| Input | Output |', '| --- | --- |', '| 9 | 5 |', '[[FRAME:3]]',
+      '```visual', '{"type":"pixel_grid","pixels":[1,2,3,4]}', '```',
+      '<!--RENDERED F1-->', '<!--REDUNDANT F3-->', 'MISSING_DETAILS: NO'
+    ].join('\n') }
+  );
+  try {
+    await lp.runLocalPipeline({ mode: 'video', key, title: 'Median Filter', course: 'C', settings, signal: new AbortController().signal, onProgress() {} });
+    const result = await getResult(key);
+    assert.deepEqual(result.frames.map(frame => frame.index).sort(), [1, 2]);
+    assert.match(result.summary_markdown, /images\/median\.png/);
+    assert.ok(await getFrame(`${key}/median.png`));
+    assert.equal(await getFrame(`${key}/matrix.png`), null);
+  } finally { failures.splice(-2); }
+}
 
 // ---- the whole flow with a seeded draft: 60 frames of a story video
 const settings = normalizeSettings({

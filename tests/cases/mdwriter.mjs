@@ -83,6 +83,41 @@ const run = async (key, settings) => {
   } finally { failures.splice(-2); }
 }
 
+// A continuation that restarts at a heading must finish the cut step before leaving the topic.
+{
+  failures.push(
+    { task: 'WRITE', model: 'BIG', truncated: true, reply: '## Overview\n- o\n\n## Detailed notes\n### Smoothing (00:10)\nSuppress noise while preserving edges.\n\n### Median Filter (03:00)\nAlgorithm steps:\n\n1. Extract an odd-sized window (3 by 3' },
+    { task: 'WRITE_CONTINUE', model: 'BIG', prompt: /last attempt restarted/, reply: ' or 5 by 5).\n2. Sort the values.\n3. Set the output pixel to the middle value.\nMISSING_DETAILS: NO' },
+    { task: 'WRITE_CONTINUE', model: 'BIG', reply: '<!--LECTURE {"instructor":"Unknown"}-->\n### Smoothing revisited (03:00)\nRestates the explanation.\nMISSING_DETAILS: NO' }
+  );
+  try {
+    const { r, calls: made } = await run('restarted-cut', {});
+    assert.deepEqual(made.map(call => call.task), ['WRITE', 'WRITE_CONTINUE', 'WRITE_CONTINUE']);
+    assert.match(r.summary_markdown, /3 by 3 or 5 by 5\)\.\n2\. Sort the values\.\n3\. Set the output pixel/);
+    assert.doesNotMatch(r.summary_markdown, /revisited|<!--LECTURE/);
+    assert.equal(r.coverage[0].truncated, false);
+  } finally { failures.splice(-3); }
+}
+
+// A writer can claim completion even with metadata embedded in a broken numbered step.
+{
+  const first = '## Overview\n- o\n\n## Detailed notes\n### Median Filter (03:00)\nMedian filtering uses order statistics.\n\n1. Extract an odd-sized window (3 by 3<!--LECTURE {"instructor":"Unknown"}-->\n\n### Comparison (03:30)\nCompare the median and mean filters.';
+  failures.push(
+    { task: 'WRITE', model: 'BIG', reply: first + '\nMISSING_DETAILS: NO' },
+    { task: 'WRITE_CONTINUE', model: 'BIG', reply: '### Median Filter (03:00)\n<!--REPAIR_TAIL-->\n1. Extract an odd-sized window (3 by 3).\n2. Sort the values.\n3. Set the output pixel to the middle value.\n\n### Comparison (03:30)\nCompare the median and mean filters.\n\nMean filtering uses the arithmetic mean.\nMISSING_DETAILS: NO' }
+  );
+  try {
+    const { r, calls: made } = await run('inline-metadata', {});
+    assert.match(made.at(-1).prompt, /Finish the interrupted topic "Median Filter/);
+    for (const notes of [r.summary_raw, r.summary_markdown]) {
+      assert.match(notes, /1\. Extract an odd-sized window \(3 by 3\)\.\n2\. Sort the values/);
+      assert.equal(notes.match(/Compare the median and mean filters\./g)?.length, 1);
+      assert.match(notes, /Mean filtering uses the arithmetic mean/);
+      assert.doesNotMatch(notes, /<!--LECTURE|<!--REPAIR_TAIL/);
+    }
+  } finally { failures.splice(-2); }
+}
+
 // ---- 3. a frame the writer redrew as a visual is dropped; one the code cannot redraw is kept
 {
   const fence = '\x60'.repeat(3);
