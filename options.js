@@ -502,6 +502,7 @@ async function load() {
   $('practiceQuestions').checked = S.practiceQuestions !== false;
   $('researchReferences').checked = S.researchReferences !== false;
   $('attachData').checked = S.attachData !== false;
+  $('bundleFiles').checked = S.bundleFiles !== false;
   $('debugDump').checked = S.debugDump !== false;
   $('maxFrames').value = S.maxFrames;
   $('maxWidth').value = S.maxWidth;
@@ -554,6 +555,7 @@ function readForm() {
     practiceQuestions: $('practiceQuestions').checked,
     researchReferences: $('researchReferences').checked,
     attachData: $('attachData').checked,
+    bundleFiles: $('bundleFiles').checked,
     screenImages: clamp($('screenImages').value, 50, 3000, 3000),
     maxRequestMB: clamp($('maxRequestMB').value, 0, 200, 0),
     screenKeepPerHour: clamp($('screenKeepPerHour').value, 10, 600, 250),

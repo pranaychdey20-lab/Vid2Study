@@ -24,10 +24,16 @@ let tools = null;
 const tokens = () => (result?.usage ? ` · ${result.usage.in + result.usage.out} tokens` : '');
 const view = createNotesView({
   out: $('out'), toast: msg => toast(msg),
-  onDraw: next => { result = next; $('meta').textContent = `${next.frames.length} figures · ${new Date(next.createdAt).toLocaleString()} · ${writerLabel(next)}${tokens()}`; }
+  onDraw: next => {
+    result = next;
+    $('cropFigs').disabled = !view.hasCrops; $('cropFigs').checked = view.hasCrops && view.cropOn;
+    $('cropWrap').classList.toggle('off', !view.hasCrops);
+    $('cropWrap').title = view.hasCrops ? 'Show only the real picture of a slide (no slide text, no presenter box). Off = the whole frame.' : 'No crop boxes are saved in these notes (made before the crop feature, or no slide had one picture beside text). Regenerate the notes to get crops.';
+    $('meta').textContent = `${next.frames.length} figures · ${new Date(next.createdAt).toLocaleString()} · ${writerLabel(next)}${tokens()}`; }
 });
 /** filename -> Blob of the open lecture (owned by the view, which frees it) */
 const images = view.images;
+$('cropFigs').addEventListener('change', () => view.setCrop($('cropFigs').checked));
 
 
 function toast(msg) {

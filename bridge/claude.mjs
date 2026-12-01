@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { prepare } from './convo.mjs';
+import { writeBundle, readNotes, bundleInstructions } from './bundle.mjs';
 
 const DEFAULT_SYSTEM = 'You are a careful writing assistant. Follow the instructions in the user message exactly.';
 let emptyDir;
@@ -44,16 +45,23 @@ export function findClaude() {
  * @param {{model?:string, prompt:string, system?:string, images?:{mime:string,b64:string}[], effort?:string, signal?:AbortSignal}} o
  * @returns {Promise<{text:string, usage:{in:number,out:number}, truncated:boolean}>}
  */
-export function runClaude({ model, prompt: asked, system, images: pictures = [], attachments: files = [], history = [], effort, signal, search = false }) {
-  const { prompt, images, attachments } = prepare({ prompt: asked, images: pictures, attachments: files, history });
-  const streamed = images.length > 0 || attachments.length > 0;
+export function runClaude({ model, prompt: asked, system, images: pictures = [], attachments: files = [], history = [], effort, signal, search = false, bundle: wantBundle = false }) {
+  const prepared = prepare({ prompt: asked, images: pictures, attachments: files, history });
+  const { images, attachments } = prepared;
+  let { prompt } = prepared;
+  // BUNDLE MODE: the evidence becomes files in a private folder; the CLI reads them and writes notes.md (see bundle.mjs)
+  const bundle = wantBundle && (images.length > 0 || attachments.length > 0) ? writeBundle({ attachments, images }) : null;
+  if (bundle) prompt += bundleInstructions({ files: bundle.files, imageCount: images.length });
+  const streamed = !bundle && (images.length > 0 || attachments.length > 0);
   const bin = findClaude();
   if (!bin) return Promise.reject(Object.assign(new Error('Claude CLI not found. Install it (npm i -g @anthropic-ai/claude-code), run `claude` once to sign in, or set CLAUDE_BIN.'), { status: 503 }));
   emptyDir ||= mkdtempSync(join(tmpdir(), 'lh-claude-'));
-  const args = ['-p', '--output-format', streamed ? 'stream-json' : 'json', '--tools', search ? 'WebSearch' : '', '--system-prompt', system || DEFAULT_SYSTEM,
+  const tools = [...(bundle ? ['Read', 'Write'] : []), ...(search ? ['WebSearch'] : [])];
+  const args = ['-p', '--output-format', streamed ? 'stream-json' : 'json', '--tools', tools.join(','), '--system-prompt', system || DEFAULT_SYSTEM,
     '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--disable-slash-commands', '--no-session-persistence'];
-  if (search) args.push('--allowedTools', 'WebSearch');
+  if (tools.length) args.push('--allowedTools', tools.join(','));
+  if (bundle) args.push('--permission-mode', 'acceptEdits', '--add-dir', bundle.dir);
   if (model) args.push('--model', model);
   if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   // With pictures the prompt goes in as a stream-json user message (text + image blocks); otherwise plain stdin.
@@ -68,14 +76,17 @@ export function runClaude({ model, prompt: asked, system, images: pictures = [],
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN;
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: emptyDir, env, windowsHide: true });
+    const child = spawn(bin, args, { cwd: bundle ? bundle.dir : emptyDir, env, windowsHide: true });
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => reject(Object.assign(new Error(`Could not start the Claude CLI: ${e.message}`), { status: 503 })));
+    const finish = () => bundle?.cleanup();
+    child.on('error', (e) => { finish(); reject(Object.assign(new Error(`Could not start the Claude CLI: ${e.message}`), { status: 503 })); });
     const kill = () => { try { child.kill(); } catch { /* gone */ } };
     signal?.addEventListener('abort', kill, { once: true });
     child.on('close', (code) => {
+      const notes = bundle ? readNotes(bundle) : ''; // bundle mode: the CLI wrote the notes into notes.md
+      finish();
       let r = null;
       if (streamed) { // stream-json: several lines, the last "result" one holds the answer
         for (const line of out.split('\n')) { try { const j = JSON.parse(line); if (j.type === 'result') r = j; } catch { /* not json */ } }
@@ -88,8 +99,8 @@ export function runClaude({ model, prompt: asked, system, images: pictures = [],
       }
       const u = r.usage || {};
       resolve({
-        text: String(r.result ?? ''),
-        truncated: r.stop_reason === 'max_tokens',
+        text: notes.trim() ? notes : String(r.result ?? ''), // no notes.md (the CLI answered in the message): use the message
+        truncated: !notes.trim() && r.stop_reason === 'max_tokens',
         usage: { in: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), out: u.output_tokens || 0 }
       });
     });

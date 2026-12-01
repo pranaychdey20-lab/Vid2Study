@@ -36,7 +36,7 @@ try {
   assert.match(paper, /\*\*Q1\.\*\*[\s\S]*Assignment question review[\s\S]*Excluded/);
   assert.match(paper, /^### \[T1\] Kernels$/m);
   assert.match(paper, /^\*\*Ans\.\*\*$/m);
-  assert.match(call.prompt, /\[AI · Assignment-Inspired\][\s\S]*\[AI · Lecture Topics\][\s\S]*Include and fully solve every supplied question/);
+  assert.match(call.prompt, /\[AI · Assignment-Inspired\][\s\S]*\[AI · Lecture Topics\][\s\S]*RELEVANCE GATE[\s\S]*Reject every question that is off-topic/);
 } finally { failures.pop(); }
 
 {
@@ -77,17 +77,23 @@ try {
     assert.match(calls[initial].prompt, /Keep every meaningful symbol[\s\S]*Define each symbol[\s\S]*under the answer’s lecture reference[\s\S]*underlying taught concept[\s\S]*\\alpha=1[\s\S]*\\beta=30/);
     assert.match(paper, /\[Assignment · Original\][\s\S]*\*\*Ans\.\*\*[\s\S]*Square 2/);
     assert.equal([...paper.matchAll(/^\*\*Q\d+\.\*\*/gm)].length, 5);
+    // Style rules never reject a usable paper any more: each of these used to throw, now all are accepted.
+    const notes = [];
+    const lenient = { ...options, onNote: note => notes.push(note) };
     failures.at(-1).reply = original.replace('Work out the following.', 'Values $40, 120, 230\x60.Applylinearbrighteningwith\x60\\alpha=1$.');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /mixes math delimiters/);
+    assert.doesNotMatch(await writePracticePaper({ ...result, technical: true }, settings, lenient), /\x60\.Applylinear/);
     failures.at(-1).reply = original.replace('**(a) Square 2**', '**Square 2**');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /missing or misorders its labeled subparts/);
+    assert.match(await writePracticePaper({ ...result, technical: true }, settings, lenient), /Square 2/);
     failures.at(-1).reply = original.replace(moreQuestions('[AI · Assignment-Inspired]'), '');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /fewer than five/);
+    assert.match(await writePracticePaper({ ...result, technical: true }, settings, lenient), /\*\*Q1\.\*\*/);
+    assert.ok(notes.some(note => /Fewer than 5/.test(note)), 'a short topic is reported, not rejected');
     failures.at(-1).reply = original.replaceAll('[AI · Assignment-Inspired]', '[AI · Lecture Topics]');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /More than half/);
+    assert.match(await writePracticePaper({ ...result, technical: true }, settings, lenient), /Q1/);
     failures.at(-1).reply = original.replace('[Assignment · Original]', '[AI · Assignment-Inspired]');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /distinct original question and solution/);
+    assert.match(await writePracticePaper({ ...result, technical: true }, settings, lenient), /Q1/);
     failures.at(-1).reply = original.replace('Assignment ID: A1', 'Assignment ID: A2');
-    await assert.rejects(writePracticePaper({ ...result, technical: true }, settings, options), /distinct original question and solution/);
+    assert.match(await writePracticePaper({ ...result, technical: true }, settings, lenient), /Q1/);
+    // Messy scraped input is handled by the model: the prompt says so and never asks the student to clean it.
+    assert.match(calls.at(-1).prompt, /INPUT HANDLING[\s\S]*Never ask the student to clean[\s\S]*SOLVE EVERY KEPT QUESTION INDEPENDENTLY/);
   } finally { failures.pop(); }
 }

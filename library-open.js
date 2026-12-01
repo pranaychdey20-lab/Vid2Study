@@ -98,8 +98,15 @@ async function mount(entries, ids) {
   wideBtn.addEventListener('click', () => { wide = !wide; applyZoom(); });
   reader.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); zoom += e.deltaY < 0 ? 0.1 : -0.1; applyZoom(); }, { passive: false });
   applyZoom();
-  const tools = el('div', { class: 'toolbar' }, edit, undo, redo, repair, practice, sync, el('span', { class: 'zoom' }, zoomOut, zoomLabel, zoomIn, wideBtn));
-  const view = createNotesView({ out, toast: toastUi });
+  const cropBox = el('input', { type: 'checkbox' });
+  const cropLabel = el('label', { class: 'tog', title: 'Show only the real picture of a slide (no slide text, no presenter box). Off = the whole frame.' }, cropBox, ' Crop figures');
+  const tools = el('div', { class: 'toolbar' }, edit, undo, redo, cropLabel, repair, practice, sync, el('span', { class: 'zoom' }, zoomOut, zoomLabel, zoomIn, wideBtn));
+  const view = createNotesView({ out, toast: toastUi, onDraw: () => {
+    cropBox.disabled = !view.hasCrops; cropBox.checked = view.hasCrops && view.cropOn;
+    cropLabel.classList.toggle('off', !view.hasCrops);
+    cropLabel.title = view.hasCrops ? 'Show only the real picture of a slide (no slide text, no presenter box). Off = the whole frame.' : 'No crop boxes are saved in these notes (made before the crop feature, or no slide had one picture beside text). Regenerate the notes to get crops.';
+  } });
+  cropBox.addEventListener('change', () => view.setCrop(cropBox.checked));
   view.wireEditBar({ edit, undo, redo });
   mountNotesTools({ view, repair, practice, toast: toastUi });
 
