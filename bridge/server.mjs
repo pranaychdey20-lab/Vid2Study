@@ -137,7 +137,7 @@ const server = createServer(async (req, res) => {
       if (j.backend === 'claude-cli') {
         const done = await claudeSlot();
         const m = splitEffort(j.model);
-        try { out = await runClaude({ ...o, model: m.model, effort: m.effort || j.effort }); } finally { done(); }
+        try { out = await runClaude({ ...o, bundle: j.bundle === true, model: m.model, effort: m.effort || j.effort }); } finally { done(); }
       } else if (j.backend === 'codex-cli') {
         out = await runCodex({ ...o, effort: j.effort });
       } else if (j.backend === 'gemini-web') {

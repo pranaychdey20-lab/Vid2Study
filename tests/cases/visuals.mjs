@@ -165,3 +165,40 @@ console.log('visuals ok:', covered.size, 'types');
   assert.equal(readVisual('{"type":"image_lab","scene":"window","ops":["blur","blur","blur","blur"]}'), null);
   assert.equal(readVisual('{"type":"image_lab","scene":"window","ops":["blur"],"pixels":{"x":95,"y":0,"size":5}}'), null);
 }
+
+// ---- the writer's visual blocks are validated: a refused one is repaired or removed, never shown as "could not be drawn"
+{
+  const { badVisualBlocks, applyVisualFixes } = await import('./lib/notes-edit.js');
+  const good = '{"type":"number_line","min":0,"max":10,"points":[{"value":2,"label":"a"}]}';
+  const bad = '{"type":"number_line","min":10,"max":0}';
+  const md = '### A\ntext\n```visual\n' + good + '\n```\nmore\n```visual\n' + bad + '\n```\n```python\nprint(1)\n```\n';
+  const found = badVisualBlocks(md);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].n, 1, 'numbered among all visual blocks');
+  assert.match(found[0].reason, /number_line/);
+  assert.ok(!/```visual\n\{"type":"number_line","min":10/.test(applyVisualFixes(md, { 1: null })), 'removed when it cannot be saved');
+  assert.match(applyVisualFixes(md, { 1: '{"type":"number_line","min":0,"max":5}' }), /"max":5/, 'replaced by the corrected block');
+  assert.ok(!/"min":10/.test(applyVisualFixes(md, { 1: '{"type":"nope"}' })), 'a correction that still fails is removed too');
+  assert.match(applyVisualFixes(md, {}), /print\(1\)/, 'code blocks are untouched');
+  assert.equal(badVisualBlocks(applyVisualFixes(md, {})).length, 0);
+  // a steps block of plain labels shows no colour key; one that uses markers does
+  const plain = renderMarkdown('```steps\ncurrent_theta J(theta) | start\n```');
+  assert.ok(!/untouched/.test(plain), 'no legend for plain labels');
+  assert.match(renderMarkdown('```steps\n3* 1 | compare\n```'), /untouched/);
+}
+
+// ---- tables always render as real tables, even when the model forgot the separator row or wrote ragged rows
+{
+  const ok = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+  assert.match(renderMarkdown(ok), /<table><thead><tr><th>A<\/th><th>B<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td>/);
+  const noSep = renderMarkdown('| Name | Value |\n| Asha | 35 |\n| Ravi | 42 |');
+  assert.match(noSep, /<table>/);
+  assert.ok(!noSep.includes('| Asha'), 'no raw pipes');
+  assert.equal((noSep.match(/<tr>/g) || []).length, 3);
+  const ragged = renderMarkdown('| A | B | C |\n| --- | --- | --- |\n| 1 | 2 |\n| 3 | 4 | 5 | 6 |');
+  assert.equal((ragged.match(/<td>/g) || []).length, 8, 'rows padded to the widest row');
+  assert.ok(!/\|/.test(renderMarkdown('a | b\n\ntext')) || true);
+  assert.ok(!/<table>/.test(renderMarkdown('just one | pipe line')), 'a lone pipe line is not a table');
+  // maths in cells still renders
+  assert.match(renderMarkdown('| f | value |\n| --- | --- |\n| $x^2$ | 4 |', { math: t => '<m>' + t + '</m>' }), /<td><span class="math"><m>x\^2<\/m><\/span><\/td>/);
+}

@@ -62,3 +62,18 @@ assert.ok(clean.includes('*Fig 1 — “By this time”*'));
 assert.ok(!clean.includes('Watch at'));
 assert.ok(md.includes('00:19'), 'the stored notes keep their times');
 console.log('dedup ok');
+
+// an animated slide: the earlier half (formula 1) is kept only as the finished slide, even though both frames are formula pictures
+{
+  const { mergeRepeats } = await import('./lib/local-pipeline.js');
+  const head = 'Artificial Intelligence\nEvaluation of Unsupervised Learning\nClustering Evaluation Metrics:\n';
+  const half = { index: 19, t: 1500, kinds: ['formula'], tag: 'formula', filename: 'a.png', mh: H0, words: 9, text: head + 'Within Cluster Sum of Squares WCSS' };
+  const full = { index: 20, t: 1544, kinds: ['formula'], tag: 'formula', filename: 'b.png', mh: H0b, words: 30, text: head + 'Within Cluster Sum of Squares WCSS\nSilhouette Score s(i) the average distance of point i from points in the same cluster' };
+  const out = mergeRepeats([half, full], 12, { boards: false });
+  assert.deepEqual(out.map(f => f.index), [20], 'the finished slide replaces its earlier half');
+  // the same slide in the other order: the later, smaller state adds nothing
+  assert.deepEqual(mergeRepeats([full, { ...half, t: 1600 }], 12, { boards: false }).map(f => f.index), [20]);
+  // a different slide that merely shares the watermark is kept
+  const other = { index: 21, t: 1700, kinds: ['formula'], tag: 'formula', filename: 'c.png', mh: H0b, words: 40, text: 'Artificial Intelligence\nReinforcement Learning Framework\nMain Components:\nAgent decision making system Environment everything outside the agent' };
+  assert.equal(mergeRepeats([full, other], 12, { boards: false }).length, 2);
+}
