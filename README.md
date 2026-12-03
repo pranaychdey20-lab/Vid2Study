@@ -37,6 +37,9 @@ Turn a lecture into study notes with plain-English explanations, typeset equatio
 | 📦 **Bulk notes** | On a university LMS course page, tick a whole week (or "Without notes") and queue every lecture at once. |
 | 🛟 **Never loses your work** | Everything is saved as it goes. If a model fails the job **pauses**, you pick another model, and it resumes from where it stopped. |
 | 🔮 **The orb: ask or edit** | A small glowing orb opens an assistant that knows the **whole lecture**. **Ask** questions with clickable section citations, or switch to **Edit notes** and describe a change: it proposes edits you read, preview and approve one by one, with undo and redo. |
+| 🪄 **Optimise a whole document** | Tell the assistant *"optimise the whole notes"*: it works through every section with the model you pick and shows all changes for one approval. |
+| 🌐 **Pictures on request** | *"Add a picture of a pneumatic robot arm"*: choose from openly licensed web pictures, let the AI choose, or paste your own. |
+| 🧊 **3D when it helps** | Rotatable robot arms, workspaces, rotated frames, surfaces and paths, used only for ideas that are hard to picture flat. |
 | 🧪 **Interactive examples, almost free** | Where the lecture lacks a clear example, the AI sends a *type and a few parameters* (about 25 tokens). Vid2Study already knows how to draw ~45 kinds: charts, matrices, vectors, circuits, sliders, quizzes. No generated code ever runs. |
 | 🎨 **Restyle it with a sentence** | Choose **UI changes** in the assistant and say *"dark mode, serif font, make the orb spin when I hover it"*. Colours, type, layout, the orb icon and animations all change. You try it first, then keep or revert. |
 | ✏️ **Edit by hand too** | **Edit notes** lets you rewrite any section and move or remove figures for alignment, with the same undo and redo. |
@@ -180,7 +183,11 @@ The bridge listens on localhost. Keep `bridge/token.txt`, the browser profiles, 
 - **From a file.** *Options → Summarize from a file…* takes a video or audio file (and an optional `.vtt`/`.srt`).
 - **YouTube.** The transcript is found without listening whenever possible (the page's player, then `yt-dlp`). Figures come from the video itself, and link back with "Watch at".
 - **Clean figures.** The same slide caught many times (the teacher adding handwriting, the presenter moving, a crop and the whole frame) is shown once, as the copy with the most on it; later mentions link to it ("Same picture as Figure 7"). A figure that sits in the wrong topic moves to the topic its caption is about. Notes made earlier are cleaned the first time you open them.
-- **Processing log.** The results page has a "Processing log" button: which slides went into the notes as text read by OCR, which repeats were merged, which frames were dropped. Delete it any time; the notes stay.
+- **Pictures from the web.** Ask the assistant for *"a picture of …"* (for example *"Add a picture of the pneumatic robotic system"*). It reads your notes, searches Wikimedia Commons and Openverse (plus your model's web search if it has one) and shows the candidates. Pick one and the section it goes in, press **Let the AI choose**, or say *"choose the best one"*. You can also paste your own picture and ask for it to be added. The caption always says it is not from the lecture and links the source; check the licence there before sharing your notes. **Undo** removes it.
+- **Optimise the whole notes.** In **Edit notes**, *"Optimise the whole notes"* (or *"add an In simple words explanation to every topic"*) runs through every section in batches. It shows the number of calls before sending anything, and one list of proposed changes at the end: untick any, then apply. The assistant can also remove, move, recaption, crop or link figures by the number you see, for example *"Figure 25 shows the same slide as Figure 24, link it to 24"*.
+- **3D illustrations.** Notes on spatial subjects can include rotatable 3D visuals: a robot arm built from a DH table with a slider per joint, workspace solids, rotated coordinate frames, vectors, surfaces and curves. Other lectures are never charged for them. You can also ask the assistant for one.
+- **Slide wording.** When a slide quotation can't be confirmed letter for letter, the box says why, shows what text recognition read, and shows or links the slide.
+- **Processing log.** The **Processing log** button at the top of the notes page (and in the library reader) lists which slides went into the notes as text read by OCR, what was read, which repeats were merged, which figures moved and which frames were dropped. **Delete log** removes it; the notes stay.
 - **Bullet points.** The toolbar pop-up has "Notes in bullet points": new notes explain topics in bullets and sub-bullets (examples stay sentences; tables, equations and diagrams unchanged). Every topic starts with an "In simple words" box with an everyday example.
 - **Side panel.** Notes opened on a lecture site (and the Lectures drawer) sit beside the page: the page narrows to make room and returns to full width when you close them. In a window too narrow for both, the panel lies on top.
 - **Results page.** The notes open with the toolbar on top and the **orb** in the corner. There is no separate preview step: it is the same page, so equations, interactive examples and the assistant are all there already. Click the orb to **Ask** (answers cite sections as links) or **Edit notes** (proposed edits you approve one by one; undo and redo; your hand edits and the assistant's share one history). **Ask** is a normal chatbot: talk about anything, in the notes or not, and it writes as much as the answer needs, with **interactive illustrations** drawn right in the chat (including before/after pictures of image-processing steps). Pick how much of the lecture it reads: **Smart context** (the outline plus only the sections it needs, the default), **Section in view**, **Whole lecture**, **No notes (general chat)** (sends nothing from the notes), **Quoted text** (appears only while you have a quote, and is picked for you), or **UI changes**. With web search on, it searches for current sources and names them. The panel docks beside the notes or floats; drag it, resize it, close it.
@@ -234,6 +241,7 @@ It runs the pure logic (chunking, alignment, scene detection, the frame classifi
 - API keys live in `chrome.storage.local` and go only to their own provider, in a header. They are never logged.
 - Transcription, slide detection and OCR run **on your computer**. The local pipeline sends text and selected frames to the providers configured for each role. Cloud speech-to-text can receive audio. The legacy Gemini video engine can upload video.
 - `host_permissions` is `<all_urls>` because videos live on many hosts and AI endpoints are configurable. The content script only runs on sites you enable.
+- A picture search sends only short search words to Wikimedia Commons and Openverse, and only when you ask for a picture.
 - It never tries to break DRM, and only downloads direct files you can already play. Use it for personal study and follow your institution's and the video site's rules.
 
 ---
@@ -253,6 +261,8 @@ It runs the pure logic (chunking, alignment, scene detection, the frame classifi
 - **"Failed to fetch" with a bridge provider.** The bridge isn't running (or was restarted): start it, or use *Start bridge* in Options.
 - **Gemini web is taking a while.** The job shows when the bridge is uploading images, waiting for answer text, or receiving the answer. Higher reasoning settings can take longer.
 - **Frames look wrong or missing.** While the testing option *Save a debug dump* is on, the results page has a **Debug dump** button: every frame shows whether the code merged it, which AI call kept or dropped it, and why.
+- **No picture found.** Describe what it should show in other words, or copy a picture from anywhere, paste it into the assistant and ask it to add the picture.
+- **The picture search did not start.** Keep the words *"a picture of"* (or *"a photo of"*, *"an image of"*) in the request.
 - **"Could not download the video (HTTP 403)".** The link expired or the Referer check failed: reload the lecture page.
 - **Save as PDF cannot connect to the bridge.** Start or restart the local bridge and try again. **Preview** remains available for browser printing. When an equation cannot be typeset, the export flags it in place and **Copy text** includes the original LaTeX.
 
@@ -281,14 +291,17 @@ Vid2Study/
 │  ├─ llm.js                Gemini / OpenAI-compatible / Anthropic / bridge providers
 │  ├─ algoviz.js            runs real algorithms and draws every step
 │  ├─ textbook-visuals.js   ~45 interactive example types from small parameter blocks
-│  ├─ textbook-assistant.js the orb: ask, edit notes, UI changes
+│  ├─ textbook-assistant.js the orb: ask, edit notes, whole-document pass, web pictures, UI changes
+│  ├─ notes-figures.js · assistant-context.js   figures as the assistant edits them, the lecture sources it reads
+│  ├─ image-search.js       picture candidates from the web
+│  ├─ figure-dedupe.js · process-log.js         repeated / misplaced figures, text cleanup, the processing log
 │  ├─ ui-theme.js           validated look patches → CSS (colours, type, orb, motion)
 │  ├─ notes-edit.js · notes-store.js · notes-editor.js   edit scripts, undo / redo, hand editing
 │  ├─ md-parts.js           continues and stitches cut-off replies
 │  ├─ library-page.js       the master Vid2Study.html (markup + styles)
 │  ├─ library-ui.js         the shelf script: ONE copy, used by the folder and by the extension
 │  ├─ notes-view.js         opens a lecture, draws it, attaches editor + assistant: shared by results and library
-│  ├─ notes-tools.js        Fix formatting + practice paper, shared by results and library
+│  ├─ notes-tools.js        Fix formatting, practice paper, processing log: shared by results and library
 │  ├─ standalone-html.js    one lecture as a self-contained page (save, PDF, keeping the library file in step)
 │  ├─ library-handle.js     remembers your library folder
 │  └─ vendor/               Whisper (transformers.js), ONNX runtime, Tesseract, KaTeX

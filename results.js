@@ -12,9 +12,6 @@ import { createNotesView, NOTES_CSS } from './lib/notes-view.js';
 import { mountNotesTools } from './lib/notes-tools.js';
 import { buildStandaloneHtml as buildHtml } from './lib/standalone-html.js';
 import { loadLook, applyLook } from './lib/ui-theme.js';
-import { renderMarkdown } from './lib/md.js';
-import { logMarkdown } from './lib/process-log.js';
-import { getResult, putResult } from './lib/db.js';
 applyLook(loadLook()); // the look the assistant saved (colours, type, motion), before the notes are drawn
 
 const params = new URLSearchParams(location.search);
@@ -162,9 +159,8 @@ async function init() {
   result = await view.open(key); // loads the lecture and its figures, draws it, attaches the editor and the assistant
   if (!result) { $('status').textContent = 'No saved summary for this lecture yet.'; return; }
   $('debug').hidden = !result.debug; // TEMP DEBUG
-  $('procLog').hidden = !result.processLog;
   if (previewView) document.body.classList.add('wide-preview');
-  tools = mountNotesTools({ view, repair: $('repair'), practice: $('practice'), toast });
+  tools = mountNotesTools({ view, repair: $('repair'), practice: $('practice'), log: $('procLog'), toast });
   await tools.refreshPractice();
   document.title = result.title;
   $('status').remove();
@@ -234,24 +230,6 @@ $('saveLibrary').addEventListener('click', async () => {
   } finally {
     button.disabled = false;
   }
-});
-// the processing log: a separate note, shown in its own window, deletable without touching the notes
-$('procLog').addEventListener('click', () => {
-  const log = view.result?.processLog;
-  if (!log) return;
-  $('logBody').innerHTML = renderMarkdown(logMarkdown(log));
-  $('logDialog').showModal();
-});
-$('logDelete').addEventListener('click', async () => {
-  const saved = await getResult(key);
-  if (!saved) return;
-  delete saved.processLog;
-  await putResult(saved);
-  view.update(saved);
-  result = saved;
-  $('procLog').hidden = true;
-  $('logDialog').close();
-  toast('Processing log deleted');
 });
 // TEMP DEBUG: open the run's plain-text dump in a new tab (Ctrl+S saves it)
 $('debug').addEventListener('click', () => {

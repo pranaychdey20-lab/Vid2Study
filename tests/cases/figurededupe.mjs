@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describeGrid, compareGrids, groupRepeats, applyFigureGroups, resolveFrameRefs, resolveFigureLinks, relocateFigures, cleanCaption, cleanWriterMarkers } from './lib/figure-dedupe.js';
+import { describeGrid, compareGrids, groupRepeats, applyFigureGroups, resolveFrameRefs, resolveFigureLinks, relocateFigures, cleanCaption, cleanWriterMarkers, cleanSlideCallouts, showMentionedFrames } from './lib/figure-dedupe.js';
 
 // 320 x 180 white slides with dark rectangles (the "ink")
 const W = 320, H = 180;
@@ -69,4 +69,21 @@ assert.doesNotMatch(cleaned, /REDUNDANT|Beyond the Lecture|sources/);
 assert.match(cleaned, /#### Video: B\n\n### B/);
 assert.match(cleaned, /## References/);
 assert.match(cleaned, /<!--NEEDS x-->/, 'code blocks are left alone');
+// app messages the reader cannot act on become plain slide text; lone ones go; slide box glyphs become bullets
+{
+  const md = ['> **Watch Out:** Verify the formal wording against the slide.', '> Today\'s Robots', '> □ Are not creative or innovative.', '', 'Text.', '',
+    '> **Watch Out:** Verify the formal wording against frame F14.', '', '> **Watch Out:** The slide at 01:00 was read as: Forget not. Check the original slide for exact wording.'].join('\n');
+  const c = cleanSlideCallouts(md);
+  assert.match(c, /^> \*\*On the slide:\*\*\n> Today's Robots\n> - Are not creative/);
+  assert.doesNotMatch(c, /Verify the formal wording/);
+  assert.match(c, /> \*\*Quote:\*\* Forget not\. \*\(Read from the slide at 01:00/);
+}
+// a frame named in the text is shown after its paragraph; one already placed or without a picture is not
+{
+  const md = 'The system in F107 moves.\nSecond line.\n\n[[FRAME:12]]\n\nSee F12 and F1 score. `F99`\n\nEnd.';
+  const out = showMentionedFrames(md, n => n !== 99);
+  assert.match(out, /Second line\.\n\n\[\[FRAME:107\]\]\n\n/);
+  assert.equal((out.match(/\[\[FRAME:12\]\]/g) || []).length, 1);
+  assert.doesNotMatch(out, /FRAME:1\]|FRAME:99/);
+}
 console.log('figure dedupe ok');

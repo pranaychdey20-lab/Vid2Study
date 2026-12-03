@@ -7,7 +7,7 @@ let all = [];
 
 const cleanup = {
   transcript: { label: 'Delete transcript', message: 'Delete the saved transcript, frame OCR, model replies, debug dump, and any unfinished processing draft for this lecture? Finished notes and their figures will stay.' },
-  logs: { label: 'Delete logs', message: 'Delete the saved model replies, debug dump, and activity logs linked to this lecture?' },
+  logs: { label: 'Delete logs', message: 'Delete the saved model replies, debug dump, processing log, and activity logs linked to this lecture?' },
   frames: { label: 'Delete frame images', message: 'Delete all saved frame images and any unfinished processing draft for this lecture? The note text and captions will stay. Future exports will omit the images.' }
 };
 
