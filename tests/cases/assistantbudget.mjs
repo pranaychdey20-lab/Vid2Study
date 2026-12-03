@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { wantsVisual, aboutFigures, wantsSources, historyCommand, recentTurns } from './lib/assistant-budget.js';
+import { wantsVisual, aboutFigures, wantsSources, historyCommand, recentTurns, textOnlyPass } from './lib/assistant-budget.js';
 import { sourcesFile } from './lib/assistant-context.js';
 import { notesFile, parseSections } from './lib/notes-edit.js';
 import { readPlan } from './lib/image-search.js';
@@ -35,4 +35,11 @@ assert.match(sourcesFile({ result, figures, picked, sections, request: 'explain 
 
 assert.equal(readPlan({ after: 'The pneumatic robotic system in F107 combines' }, []).after, 'The pneumatic robotic system');
 assert.equal(readPlan({ after: 'Actuators supply motion at the joints' }, []).after, 'Actuators supply motion at the joints');
+// whole-document pass: one text change sends the sections only; figures, diagrams, checking or a general optimise keep everything
+for (const q of ['Add an “In simple words” explanation with an everyday example to every topic that has none',
+  'rewrite all sections as bullet points, keeping every fact', 'fix the spelling and grammar in the whole notes only',
+  'optimise the whole notes, only add the simple explanations', 'shorten every section']) assert.equal(textOnlyPass(q), true, q);
+for (const q of ['optimise the whole notes', 'Optimise the whole notes: simple explanations in every topic, no repeated figures, clean diagrams',
+  'polish all notes and make them simpler', 'simplify every topic and check it against the transcript',
+  'remove duplicate figures in the whole document', 'make the whole notes better']) assert.equal(textOnlyPass(q), false, q);
 console.log('assistant budget ok');
