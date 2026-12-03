@@ -89,6 +89,8 @@ body.ask-docked { padding-right: var(--ask-w, 420px); }
 .ask-msg { max-width: 100%; overflow-wrap: anywhere; }
 .ask-msg.you { align-self: flex-end; max-width: 88%; padding: .5rem .8rem; border-radius: 14px 14px 3px 14px; background: var(--tint); color: var(--teal-deep); white-space: pre-wrap; }
 .ask-meta { margin: .2rem 0 0; font-size: 11.5px; color: var(--muted); text-align: right; }
+.ask-used { margin: .35rem 0 0; padding: .35rem .6rem; font-size: 12.5px; line-height: 1.6; border-left: 3px solid var(--accent, #0e6a64); background: color-mix(in srgb, var(--accent, #0e6a64) 8%, transparent); border-radius: 4px; }
+.ask-used b { font-weight: 650; margin-right: .2rem; }
 .ask-msg.bot { padding-left: .8rem; border-left: 3px solid var(--amber); font-size: 14px; }
 .ask-msg.bot > :first-child { margin-top: 0; } .ask-msg.bot > :last-child { margin-bottom: 0; }
 .ask-msg.bot p, .ask-msg.bot ul, .ask-msg.bot ol { margin: .45rem 0; } .ask-msg.bot ul, .ask-msg.bot ol { padding-left: 1.3rem; }

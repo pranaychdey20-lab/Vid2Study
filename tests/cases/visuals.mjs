@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Script } from 'node:vm';
-import { compileExpr, readVisual, renderVisual, transformedPixels, visualRuntime, VISUAL_CANONICAL, VISUAL_GUIDE, VISUAL_TYPES } from './lib/textbook-visuals.js';
+import { dhChain, compileExpr, readVisual, renderVisual, transformedPixels, visualRuntime, VISUAL_CANONICAL, VISUAL_GUIDE, VISUAL_TYPES } from './lib/textbook-visuals.js';
 import { renderMarkdown } from './lib/md.js';
 
 // ---- expressions: safe, correct, bounded
@@ -24,6 +24,11 @@ const SAMPLES = {
   matrix_operation: [{ op: 'multiply', a: [[1, 2], [3, 4]], b: [[0, 1], [1, 0]] }, { op: 'determinant', a: [[1, 2], [3, 4]] }, { op: 'transpose', a: [[1, 2, 3]] }],
   function_plot: [{ fn: 'a*sin(b*x)', params: { a: [0, 3, 1], b: [1, 5, 2] }, xmin: -3, xmax: 3 }, { fns: ['x^2', 'x'], xmin: -2, xmax: 2 }],
   surface_plot: [{ fn: 'x^2+y^2' }],
+  surface_3d: [{ fn: 'sin(x)*cos(y)' }, { fn: 'a*x^2-y^2', params: { a: [0, 2, 1] }, xr: [-2, 2], yr: [-2, 2] }],
+  curve_3d: [{ x: 'cos(t)', y: 'sin(t)', z: 't/4', tr: [0, 12] }],
+  arm_3d: [{ dh: [{ joint: 'R', theta: 0, d: 1, a: 0, alpha: 90, label: 'Waist' }, { joint: 'R', theta: 30, d: 0, a: 1.2, alpha: 0, label: 'Shoulder' }, { joint: 'P', theta: 0, d: 0.5, a: 0, alpha: 0, range: [0, 1], label: 'Slide' }], tool: 'Gripper' }, { joints: [{ a: 1 }, { a: 1 }] }],
+  solid_3d: [{ shapes: [{ kind: 'cylinder', r: 2, inner: 0.6, h: 1.5, sweep: 300, label: 'Cylindrical workspace' }] }, { shapes: [{ kind: 'box', size: [2, 1, 1] }, { kind: 'sphere', r: 1, inner: 0.4, at: [3, 0, 0] }, { kind: 'cone', r: 1, r2: 0.3, h: 1 }] }],
+  vectors_3d: [{ vectors: [{ x: 4, y: -5, z: 5, label: 'P' }], frames: [{ label: 'A' }, { label: 'B', rx: 30, ry: 60, rz: 30, order: 'xyz' }] }, { points: [[1, 2, 3], [2, 1, 0]] }],
   numerical_calculator: [{ expr: 'm*a', vars: { m: [0, 10, 2, 'kg'], a: [0, 9, 3] }, result: 'F' }],
   vector_diagram: [{ vectors: [{ x: 2, y: 1, label: 'a' }, { x: -1, y: 3 }], sum: true }],
   vector_decomposition: [{ magnitude: 10, angle: 30 }],
@@ -202,3 +207,11 @@ console.log('visuals ok:', covered.size, 'types');
   // maths in cells still renders
   assert.match(renderMarkdown('| f | value |\n| --- | --- |\n| $x^2$ | 4 |', { math: t => '<m>' + t + '</m>' }), /<td><span class="math"><m>x\^2<\/m><\/span><\/td>/);
 }
+
+// forward kinematics of a planar 2R arm (a1 = a2 = 1): joint 2 at 90 degrees puts the tool at (1, 1, 0)
+{ const { tool } = dhChain([{ joint: 'R', theta: 0, d: 0, a: 1, alpha: 0 }, { joint: 'R', theta: 0, d: 0, a: 1, alpha: 0 }], [0, 90]);
+  assert.ok(Math.abs(tool[0] - 1) < 1e-9 && Math.abs(tool[1] - 1) < 1e-9 && Math.abs(tool[2]) < 1e-9, 'DH forward kinematics: ' + tool); }
+// the note writer gets the 3D guide only for spatial lectures
+{ const { needs3d } = await import('./lib/prompts.js');
+  assert.equal(needs3d('The DH parameters of a manipulator give the forward kinematics; each revolute joint turns about z, then the end effector frame.'), true);
+  assert.equal(needs3d('The Berlin Wall fell in 1989 after weeks of protests; the rolls of film show the crowds.'), false); }
