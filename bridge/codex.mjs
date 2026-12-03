@@ -35,6 +35,11 @@ export function findCodex() {
       if (existsSync(exe)) return exe;
     }
   }
+  if (process.platform === 'darwin') {
+    // a Chrome-started bridge may have a bare PATH; the Codex desktop app bundles the CLI
+    return [`${process.env.HOME || ''}/.local/bin/codex`, '/opt/homebrew/bin/codex', '/usr/local/bin/codex', '/Applications/Codex.app/Contents/Resources/codex']
+      .find((f) => existsSync(f)) || null;
+  }
   if (!WINDOWS) return null;
   if (desktopBin && existsSync(desktopBin)) return desktopBin;
   if (Date.now() - desktopCheckedAt < 60000) return null;

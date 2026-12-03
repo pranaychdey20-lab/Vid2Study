@@ -416,12 +416,13 @@ function refreshSessions() {
   }
   return sessionCheck;
 }
+const STARTER = /Mac/i.test(navigator.platform) ? 'bridge/Start-Bridge.command' : 'bridge/Start-Bridge.cmd';
 async function bridgeCheck() {
   const msg = $('bridgeMsg');
   setMsg(msg, 'Checking (the Gemini sign-in check opens a hidden Chrome, about 10 s)...');
   try {
     const up = await fetch(`${bridgeUrl()}/ping`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
-    if (!up) { $('bridgeList').innerHTML = ''; return setMsg(msg, 'The bridge is not running. Press "Start bridge", or double-click bridge/Start-Bridge.cmd.', false); }
+    if (!up) { $('bridgeList').innerHTML = ''; return setMsg(msg, `The bridge is not running. Press "Start bridge", or double-click ${STARTER}.`, false); }
     if (!bridgeTok()) return setMsg(msg, 'The bridge is running. Paste its token above (bridge/token.txt).', false);
     const st = await refreshSessions();
     $('bridgeList').innerHTML = Object.entries(LABELS).map(([k, label]) => {
@@ -463,7 +464,7 @@ $('bridgeStart').addEventListener('click', async () => {
   try { r = await chrome.runtime.sendNativeMessage('com.lecturehelper.bridge', { cmd: 'start' }); } catch (e) { r = { ok: false, error: e.message }; }
   if (!r?.ok) {
     const missing = /not found|forbidden|specified native/i.test(r?.error || '');
-    return setMsg($('bridgeMsg'), missing ? 'One-time step: run bridge/Start-Bridge.cmd once (it installs what is missing and enables this button), then reload the extension and try again.' : `Could not start the bridge: ${r?.error || 'no answer'}`, false);
+    return setMsg($('bridgeMsg'), missing ? `One-time step: run ${STARTER} once (it installs what is missing and enables this button), then reload the extension and try again.` : `Could not start the bridge: ${r?.error || 'no answer'}`, false);
   }
   await autoToken();
   return bridgeCheck();

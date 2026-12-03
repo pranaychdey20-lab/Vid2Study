@@ -27,10 +27,10 @@
       <button id="addProv" type="button">Add provider</button>
     </div>
     <div class="hint">Paste just the key: the service (Gemini, Groq, OpenAI, Anthropic, OpenRouter, xAI, DeepSeek, Qwen, ...) is recognised from it, and its URL and models are filled in. Services with unrecognisable keys (Mistral, Together, Ollama, your own server) need the URL as well. Settings save automatically as you edit them.</div>
-    <div class="hint"><b>ChatGPT (Codex CLI)</b>, <b>Claude CLI</b>, <b>Gemini web</b> and <b>yt-dlp</b> use the local bridge. On Windows, run <code>bridge/Start-Bridge.cmd</code> once to enable automatic startup and token setup. To use ChatGPT Plus, install Codex CLI with <code>npm install -g @openai/codex</code> if needed, then run <code>codex login</code> and sign in with ChatGPT. Add <b>ChatGPT (Codex CLI)</b> below and select a model with a reasoning level, such as <code>gpt-6.2-sol:high</code>. Other bridge providers use names such as <code>sonnet:high</code>, <code>hydrogen-low</code>.</div>
+    <div class="hint"><b>ChatGPT (Codex CLI)</b>, <b>Claude CLI</b>, <b>Gemini web</b> and <b>yt-dlp</b> use the local bridge. Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once to enable automatic startup and token setup. To use ChatGPT Plus, install Codex CLI with <code>npm install -g @openai/codex</code> if needed, then run <code>codex login</code> and sign in with ChatGPT. Add <b>ChatGPT (Codex CLI)</b> below and select a model with a reasoning level, such as <code>gpt-6.2-sol:high</code>. Other bridge providers use names such as <code>sonnet:high</code>, <code>hydrogen-low</code>.</div>
     <div class="prov" id="bridgeBox">
       <h3>Local helper (Claude CLI, Gemini web, yt-dlp)</h3>
-      <p class="hint">Run <code>bridge/Start-Bridge.cmd</code> once on Windows, then sign in to the providers you plan to use. Vid2Study reuses existing provider sessions. ChatGPT device sign-in opens the Gemini bridge profile and requires device code sign-in enabled in your ChatGPT account.</p>
+      <p class="hint">Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once, then sign in to the providers you plan to use. Vid2Study reuses existing provider sessions. ChatGPT device sign-in opens the Gemini bridge profile and requires device code sign-in enabled in your ChatGPT account.</p>
       <div id="bridgeLogins">
         <div class="site" data-session="geminiLogin">
           <span><span class="session-dot" aria-hidden="true"></span>Gemini · <span data-session-status>Checking…</span></span>
@@ -50,7 +50,7 @@
       <input type="password" id="bridgeToken" autocomplete="off" placeholder="from bridge/token.txt">
       <div id="bridgeList"></div>
       <div class="msg" id="bridgeMsg"></div>
-      <div class="hint">"Start bridge" starts the helper now and "Stop bridge" stops it; it also starts by itself when a summary needs it. If the button says the helper is not set up, run <code>bridge/Start-Bridge.cmd</code> once (Windows), then reload the extension. yt-dlp needs no setting: YouTube summaries use it by themselves when the page gives no captions or its own download fails, and the bridge refreshes it once a week (<b>Update now</b> forces it).</div>
+      <div class="hint">"Start bridge" starts the helper now and "Stop bridge" stops it; it also starts by itself when a summary needs it. If the button says the helper is not set up, run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once, then reload the extension. yt-dlp needs no setting: YouTube summaries use it by themselves when the page gives no captions or its own download fails, and the bridge refreshes it once a week (<b>Update now</b> forces it).</div>
     </div>
   </section>
 

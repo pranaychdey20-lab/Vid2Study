@@ -8,9 +8,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './claude.mjs';
 import { codexLoginCheck, findCodex } from './codex.mjs';
+import { openMacTerminal, registerNativeMac, shQuote } from './mac.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
+const MAC = process.platform === 'darwin';
 const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', shell: WIN, windowsHide: true, ...opts });
 
 export function nodeCheck() {
@@ -117,8 +119,11 @@ export const fixes = {
     return { ok: ok && claudeCheck().ok, detail: ok ? 'Claude CLI installed' : 'Could not install the Claude CLI (try: npm i -g @anthropic-ai/claude-code)' };
   },
   async chrome(inherit = false) {
-    if (!WIN) return { ok: false, detail: 'Install Google Chrome from google.com/chrome, then re-run the check.' };
-    const ok = await runLong('winget', ['install', '-e', '--id', 'Google.Chrome', '--accept-package-agreements', '--accept-source-agreements'], inherit);
+    const manual = 'Install Google Chrome from google.com/chrome, then re-run the check.';
+    const brew = MAC ? ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((f) => existsSync(f)) : null;
+    if (!WIN && !brew) return { ok: false, detail: manual };
+    const ok = brew ? await runLong(brew, ['install', '--cask', 'google-chrome'], inherit)
+      : await runLong('winget', ['install', '-e', '--id', 'Google.Chrome', '--accept-package-agreements', '--accept-source-agreements'], inherit);
     return { ok: ok && chromeCheck().ok, detail: ok ? 'Chrome installed' : 'Could not install Chrome (get it from google.com/chrome)' };
   },
   /** Opens a visible window for the user to sign in; resolves when it is closed. Passwords are never touched. */
@@ -131,8 +136,11 @@ export const fixes = {
       geminiLoginWindow = (async () => {
         const { withGeminiLogin } = await import('./geminiweb.mjs');
         const args = ['login.mjs', ...(chatgpt ? ['--chatgpt'] : [])];
+        // the ChatGPT device code is printed in a terminal, so from the extension it needs a visible one
+        const inTerminal = () => MAC ? openMacTerminal('Vid2Study ChatGPT sign-in', [process.execPath, ...args].map(shQuote).join(' '), { cwd: HERE, wait: true })
+          : runLong('start', ['"Vid2Study ChatGPT sign-in"', '/wait', `"${process.execPath}"`, ...args], false, { visible: true });
         const opened = await withGeminiLogin(() => chatgpt && !inherit
-          ? runLong('start', ['"Vid2Study ChatGPT sign-in"', '/wait', `"${process.execPath}"`, ...args], false, { visible: true })
+          ? inTerminal()
           : runLong(process.execPath, args, inherit, { shell: false }));
         if (!opened) return { ok: false, detail: chatgpt
           ? 'ChatGPT device sign-in did not complete. Enable device code sign-in in ChatGPT settings or use Sign in to ChatGPT.'
@@ -155,15 +163,16 @@ export const fixes = {
     const checked = await codexLoginCheck();
     if (checked.ok) return checked;
     if (!findCodex()) return checked;
-    if (!WIN) return { ok: false, detail: 'Stop the bridge, then run node login.mjs --chatgpt in the bridge folder.' };
+    if (!WIN && !MAC) return { ok: false, detail: 'Stop the bridge, then run node login.mjs --chatgpt in the bridge folder.' };
     return fixes.geminiLogin(false, { chatgpt: true });
   },
-  /** Claude sign-in needs a terminal; open one on Windows, else the user runs `claude auth login`. */
+  /** Claude sign-in needs a terminal; open one on Windows and macOS, else the user runs `claude auth login`. */
   async claudeLogin(inherit = false) {
     const bin = findClaude();
     if (!bin) return { ok: false, detail: 'Install the Claude CLI first.' };
-    if (inherit) { const ok = await runLong(`"${bin}"`, ['auth', 'login'], true); return { ok, detail: 'Claude sign-in finished' }; }
+    if (inherit) { const ok = await runLong(WIN ? `"${bin}"` : bin, ['auth', 'login'], true); return { ok, detail: 'Claude sign-in finished' }; }
     if (WIN) { openTerminal('Claude sign-in', `"${bin}" auth login`); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
+    if (MAC) { await openMacTerminal('Claude sign-in', `${shQuote(bin)} auth login`); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
     return { ok: false, detail: 'Run `claude auth login` in a terminal, then check again.' };
   }
 };
@@ -187,13 +196,17 @@ export function findExtensionId(given) {
 }
 
 /**
- * Windows: register the Native Messaging host so the extension's "Start bridge" button can launch the bridge.
- * Current user only (HKCU), no admin. Only the extension with this id may use the host.
+ * Windows and macOS: register the Native Messaging host so the extension's "Start bridge" button can launch the bridge.
+ * Current user only (HKCU on Windows, ~/Library on macOS), no admin. Only the extension with this id may use the host.
  */
 export function registerNative(extensionId) {
-  if (!WIN) return { ok: false, detail: 'Start-from-Options is Windows only: run "node setup.mjs" from a terminal.' };
+  if (!WIN && !MAC) return { ok: false, detail: 'Start-from-Options works on Windows and macOS only: run "node setup.mjs" from a terminal.' };
   const id = findExtensionId(extensionId);
   if (!id) return { ok: false, detail: 'Could not find the extension in Chrome. Load it unpacked first, or run: node setup.mjs --extension-id <id from chrome://extensions>' };
+  if (MAC) {
+    try { registerNativeMac(id, { here: HERE }); } catch (e) { return { ok: false, detail: `Could not register the Start button: ${e.message}` }; }
+    return { ok: true, detail: `Options "Start bridge" button enabled for extension ${id}` };
+  }
   const cmd = join(HERE, 'native-host.cmd');
   writeFileSync(cmd, ['@echo off', `"${process.execPath}" "${join(HERE, 'native-host.mjs')}"`, ''].join('\r\n'));
   const manifest = join(HERE, 'com.lecturehelper.bridge.json');

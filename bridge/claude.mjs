@@ -38,6 +38,11 @@ export function findClaude() {
       if (existsSync(exe)) return exe;
     }
   }
+  // macOS: a Chrome-started bridge may have a bare PATH
+  if (process.platform === 'darwin') {
+    const home = process.env.HOME || '';
+    return [`${home}/.local/bin/claude`, `${home}/.claude/local/claude`, '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find((f) => existsSync(f)) || null;
+  }
   return null;
 }
 

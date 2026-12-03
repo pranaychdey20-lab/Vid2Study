@@ -1,8 +1,9 @@
 /**
- * One command to get everything ready, then start the bridge:  node setup.mjs   (or double-click Start-Bridge.cmd)
+ * One command to get everything ready, then start the bridge:  node setup.mjs
+ * (or double-click Start-Bridge.cmd on Windows, Start-Bridge.command on macOS)
  * Checks Node, playwright-core, Chrome, Claude CLI and both sign-ins; installs what is missing; asks you to sign in
- * once where needed (a window opens, you type the password yourself); registers lecturehelper://start (Windows) so
- * the extension's Options page can start the bridge; then starts it.
+ * once where needed (a window opens, you type the password yourself); registers the Native Messaging host (Windows, macOS)
+ * so the extension's Options page can start the bridge; then starts it.
  * Flags: --no-claude / --no-gemini to skip a backend, --check to only report.
  */
 import { readFile } from 'node:fs/promises';

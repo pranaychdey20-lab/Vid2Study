@@ -145,9 +145,23 @@ The local bridge in [`bridge/`](bridge) connects Vid2Study to browser sessions a
 | **ChatGPT (Codex CLI)** | Use **Sign in to ChatGPT** in Options or run `codex login`. The optional shared-profile button opens device-code verification in Gemini’s Chrome profile. Enable device-code sign-in in ChatGPT first. Codex saves its own CLI session and uses your plan’s Codex limits. |
 | **Claude CLI** | Use **Sign in to Claude** in Options or run `claude auth login`. Claude Code saves its own CLI session. |
 
-1. On Windows, run `bridge/Start-Bridge.cmd` once to set up the bridge and register automatic startup. Options can start it on demand after setup. On other systems, run `npm install` and `npm start` in `bridge/` to start it manually.
+1. Load the extension in Chrome first, then run the setup file once. It installs what is missing, asks you to sign in, and enables **Start bridge** in Options, which also fills in the bridge token. After that the extension starts the bridge when it needs it.
+
+   | System | Setup file |
+   |---|---|
+   | **Windows** | Double-click `bridge/Start-Bridge.cmd` |
+   | **macOS** | Double-click `bridge/Start-Bridge.command` |
+   | **Linux** | Run `npm install` and `npm start` in `bridge/` (the bridge is started by hand) |
+
+   **On a Mac:** install [Node.js](https://nodejs.org) first, and clone the repository on the Mac instead of copying a folder from Windows. If double-clicking is blocked or says you lack permission, run this in Terminal from the Vid2Study folder:
+
+   ```bash
+   zsh bridge/Start-Bridge.command
+   ```
+
+   If macOS asks whether Terminal or Chrome may access the folder, allow it, or keep the folder outside Downloads, Desktop and Documents. Run the setup file again after moving the folder or changing your Node installation.
 2. Open **Options → Local helper**. A green dot means connected. A red dot means the provider needs attention and its sign-in button is available. Grey means the bridge could not check the session.
-3. In **Options → Add provider**, choose your bridge provider and assign it to a model role. On manual setup, use the token printed by the bridge in the provider’s **Bridge token** field.
+3. In **Options → Add provider**, choose your bridge provider and assign it to a model role. On manual setup (Linux), use the token printed by the bridge in the provider’s **Bridge token** field.
 4. After updating files in `bridge/`, restart the bridge once so it loads the changes. After updating extension files, reload Vid2Study in `chrome://extensions`.
 
 Install Codex CLI with `npm install -g @openai/codex` if needed. A model ID such as `gpt-6.2-sol:high` sets the reasoning level for that role. Set `CODEX_BIN` before starting the bridge if it needs an explicit path to your Codex executable.
