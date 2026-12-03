@@ -8,7 +8,8 @@
  *   data/frame-descriptions.md  the vision model's description of each frame (kind, presentation, text, equations, detail)
  *   data/slide-equations.md     equations transcribed from slides
  *   data/other-evidence.md      cheap-model notes, text-only screen lines, sources, web results (only when present)
- *   frames/image-1.jpg ...      the frame pictures, numbered like "Image 1" in the instructions
+ *   frames/image-1.jpg ...      the frame pictures, numbered like "Image 1" in the instructions; a frame id in its label is part
+ *                               of the name (frames/image-1_F12.jpg), which is how a vision call tells the frames apart
  *   README.txt                  what is where
  * A zip would be the same thing in one file, but no model API accepts a zip: the CLI can open a folder, so that is what it gets.
  */
@@ -63,7 +64,10 @@ export function writeBundle({ attachments = [], images = [] }) {
   if (images.length) mkdirSync(join(dir, 'frames'));
   images.forEach((im, i) => {
     const ext = /png/i.test(im.mime) ? 'png' : /webp/i.test(im.mime) ? 'webp' : 'jpg';
-    put(`frames/image-${i + 1}.${ext}`, Buffer.from(im.b64, 'base64'));
+    const label = String(im.label || '');
+    const asked = /^Assignment image (\d+)/.exec(label)?.[1];
+    const id = /^F\d+/.exec(label)?.[0] || (asked ? `assignment-image-${asked}` : '');
+    put(`frames/image-${i + 1}${id ? '_' + id : ''}.${ext}`, Buffer.from(im.b64, 'base64'));
   });
   put('README.txt', ['Lecture evidence for the notes.', '', ...files.map(f => '- ' + f), '', 'Write the finished notes to notes.md in this folder.'].join('\n'));
   return {
@@ -83,6 +87,6 @@ export function bundleInstructions({ files, imageCount }) {
 
 FILES (bundle mode): the lecture evidence the instructions above call "attached" or "listed" is NOT in this message. It is in the current folder:
 ${files.filter(f => f !== 'README.txt').map(f => '- ' + f).join('\n')}
-Read EVERY file in data/ completely with the Read tool before writing${imageCount ? `, and look at the pictures in frames/ (frames/image-1 is "Image 1" in the instructions above, and so on)` : ''}.
-Then write the COMPLETE answer, exactly as the instructions above ask for it in a reply (every marker, every required final line), to notes.md in the current folder with the Write tool, as ONE file written in one go. Finally reply with the single word DONE. Do not put the notes in your reply.`;
+${files.some(f => f.startsWith('data/')) ? 'Read EVERY file in data/ completely with the Read tool before writing. ' : ''}${imageCount ? `Open EVERY one of the ${imageCount} pictures in frames/ with the Read tool and judge it from what you see (frames/image-1 is "Image 1" in the instructions above, and so on; a name ending in _F12 is the frame labelled F12, one ending in _assignment-image-3 is "Assignment image 3").` : ''}
+Then write the COMPLETE answer, exactly as the instructions above ask for it in a reply (every marker, every required final line), to notes.md in the current folder with the Write tool, as ONE file written in one go (the file holds only that answer, also when it is JSON). Finally reply with the single word DONE. Do not put the answer in your reply.`;
 }

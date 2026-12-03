@@ -98,7 +98,7 @@
 
 /* ---- results panel ---- */
 .panel {
-  position: fixed; top: 0; right: 0; height: 100vh; width: 480px; max-width: 100vw; z-index: 2147483647;
+  position: fixed; top: 0; right: 0; height: 100vh; width: clamp(360px, 36vw, 560px); max-width: 100vw; z-index: 2147483647;
   background: var(--w); border-left: 2px solid var(--k); outline: 1px solid var(--w); box-shadow: -4px 4px 0 var(--k);
   display: flex; flex-direction: column;
 }

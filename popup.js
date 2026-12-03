@@ -42,6 +42,12 @@ $('scan').addEventListener('click', async () => {
   say('Scanned. If a video was found, a Notes button appears on the page.');
 });
 
+$('bullets').checked = (await chrome.storage.local.get({ noteForm: 'prose' })).noteForm === 'bullets';
+$('bullets').addEventListener('change', async () => {
+  await chrome.storage.local.set({ noteForm: $('bullets').checked ? 'bullets' : 'prose' });
+  say($('bullets').checked ? 'New notes will use bullet points and sub-bullets.' : 'New notes will use sentences.');
+});
+
 $('globalOn').addEventListener('change', async () => {
   await chrome.storage.local.set({ enabled: $('globalOn').checked });
   say($('globalOn').checked ? 'On.' : 'Off. Reload open tabs to remove the button.');

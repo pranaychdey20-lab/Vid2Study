@@ -22,6 +22,7 @@
     <button id="editNotes" type="button" aria-pressed="false" title="Edit the text and move or remove the figures">Edit notes</button>
     <button id="repair" type="button">Fix formatting</button>
     <button id="practice" hidden>Generate practice paper</button>
+    <button id="procLog" type="button" title="What happened to the video's frames: slides used as text (OCR), repeats merged, frames dropped" hidden>Processing log</button>
     <button id="debug" title="TEMP: full plain-text log of every step (transcript, frames, AI calls)" hidden>Debug dump</button>
   </div>
   <div class="meta" id="meta"></div>
@@ -34,6 +35,16 @@
     <button id="saveStandalone" type="button">Save standalone HTML</button>
     <button id="openLibrary" type="button" title="Read the library here with the notes assistant">Open library with the assistant</button>
     <form method="dialog"><button>Close</button></form>
+  </dialog>
+  <dialog id="logDialog" aria-labelledby="logTitle" style="width:min(820px,calc(100% - 24px));max-height:85vh">
+    <h2 id="logTitle">Processing log</h2>
+    <p style="margin:0 0 8px;color:#465762">Not part of the notes. It lists the slides that went into the notes as text read by OCR (no picture), repeated slides that were merged, and frames that were dropped, so you can check nothing was lost.</p>
+    <div id="logBody" style="overflow:auto;max-height:60vh;font-size:13px"></div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button id="logDelete" type="button">Delete log</button>
+      <span class="spacer" style="flex:1"></span>
+      <form method="dialog"><button>Close</button></form>
+    </div>
   </dialog>
   <div class="lightbox" id="lb" hidden><img id="lbimg" alt=""><a id="lbopen" target="_blank" rel="noopener">Open original</a></div>
   <div class="toast" id="toast"></div>

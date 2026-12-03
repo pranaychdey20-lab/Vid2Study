@@ -107,6 +107,15 @@
   const tab = $('.tab'), drawer = $('.drawer'), list = $('.list'), banner = $('.banner');
   (document.body || document.documentElement).appendChild(host);
 
+  // Side panels: while the notes or the lectures drawer is open, the page is made narrower beside it (adapters/dock.js)
+  if (window.__lhDock && window.top === window) {
+    const dock = () => window.__lhDock.set(Math.max(...[panel, drawer].map((el) => (el.hidden ? 0 : el.offsetWidth))));
+    const watch = new MutationObserver(dock);
+    for (const el of [panel, drawer]) watch.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    root.querySelector('link').addEventListener('load', dock); // the panel has its width only once the stylesheet is in
+    window.addEventListener('resize', dock);
+  }
+
   const onListRoute = () => !!site?.hasList?.(location);
 
   function render() {

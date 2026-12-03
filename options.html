@@ -111,6 +111,12 @@
     <label for="visionModelPick">Model</label>
     <select id="visionModelPick"></select>
     <label class="check"><input id="useVision" type="checkbox"> Review distinct screen captures with the Vision AI</label>
+    <label class="check"><input id="visionZip" type="checkbox"> If the Vision AI fails, retry the frames with a fallback model</label>
+    <label for="visionFbProv">Fallback provider</label>
+    <select id="visionFbProv"></select>
+    <label for="visionFbModelPick">Fallback model</label>
+    <select id="visionFbModelPick"></select>
+    <div class="hint">Used when every Vision AI model fails (for example error 503, a request refused for its pictures, or unreadable replies). The frames go in small groups: the Claude CLI reads them as files in a temporary folder, the Codex CLI gets local image files (both use your subscription and need the local bridge), an API model gets ordinary image attachments.</div>
     <div class="hint">The extension reads slide text locally and sends distinct, nonblank captures in batches for visual review. The notes show figures that add information beyond the written explanation.</div>
   </section>
 
@@ -213,9 +219,9 @@
     </select>
     <label for="writerImages">Pictures sent to the Strong AI with the notes request (0 = none)</label>
     <input id="writerImages" type="number" min="0" max="20" step="1">
-    <div class="hint">The most informative frames (diagrams, code, tables, formulas first) go to the writer as images, so it explains what it actually sees. Each picture costs about 1-2 k input tokens on paid APIs; free with Gemini web (10 at most) or the Claude CLI. A model without vision just gets the text descriptions.</div>
+    <div class="hint">The most informative frames (diagrams, code, tables, formulas first) go to the writer as images, so it explains what it actually sees. Each picture costs about 1-2 k input tokens on paid APIs; free with Gemini web (10 at most). The Claude and Codex CLIs ignore this number while the file option below is on (0 still means none). A model without vision just gets the text descriptions.</div>
     <label class="check"><input id="attachData" type="checkbox"> Send the transcript and slide text to the AI as file attachments</label>
-    <label class="check"><input id="bundleFiles" type="checkbox"> Claude CLI: give it the evidence as a folder of files (transcript, OCR, frame descriptions, frame pictures) and take the notes back from a notes.md file, so a long answer is never cut off</label>
+    <label class="check"><input id="bundleFiles" type="checkbox"> Claude CLI and Codex CLI: send every frame that stays a picture (no cap). Claude CLI also gets the evidence as a folder of files and writes the notes to a notes.md file, so a long answer is never cut off</label>
     <div class="hint">Only the instructions go in the chat message; the transcript, on-screen text and frame descriptions travel as .txt files (Claude, Gemini, Gemini web and Claude CLI take real files; other services get the same file as one labelled block). A reply that hits the output limit is continued in the same conversation and the parts are joined.</div>
     <label class="check"><input id="researchReferences" type="checkbox"> Include a References section for lecture sources and quotes</label>
     <div class="hint">Every book, paper, film, person cited as a source or website that is mentioned (said or shown on screen) is noted where it comes up, and listed in the References section from the lecture evidence. On-screen quotes always get their own callout.</div>

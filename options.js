@@ -65,7 +65,8 @@ const SLOTS = [
   { k: 'notes', prov: 'notesProv', model: 'notesModel' },
   { k: 'digest', prov: 'digestProv', model: 'digestModel', optional: true, none: 'Same as Cheap AI' },
   { k: 'strongFallback', prov: 'strongFbProv', model: 'strongFbModel', optional: true, none: 'No fallback' },
-  { k: 'practice', prov: 'practiceProv', model: 'practiceModel', optional: true }
+  { k: 'practice', prov: 'practiceProv', model: 'practiceModel', optional: true },
+  { k: 'visionFallback', prov: 'visionFbProv', model: 'visionFbModel', optional: true, none: 'Automatic: Claude CLI (haiku), if set up' }
 ];
 
 function fillSelects() {
@@ -504,6 +505,7 @@ async function load() {
   $('researchReferences').checked = S.researchReferences !== false;
   $('attachData').checked = S.attachData !== false;
   $('bundleFiles').checked = S.bundleFiles !== false;
+  $('visionZip').checked = S.visionZip !== false;
   $('debugDump').checked = S.debugDump !== false;
   $('maxFrames').value = S.maxFrames;
   $('maxWidth').value = S.maxWidth;
@@ -557,6 +559,7 @@ function readForm() {
     researchReferences: $('researchReferences').checked,
     attachData: $('attachData').checked,
     bundleFiles: $('bundleFiles').checked,
+    visionZip: $('visionZip').checked,
     screenImages: clamp($('screenImages').value, 50, 3000, 3000),
     maxRequestMB: clamp($('maxRequestMB').value, 0, 200, 0),
     screenKeepPerHour: clamp($('screenKeepPerHour').value, 10, 600, 250),

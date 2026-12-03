@@ -27,7 +27,7 @@ export const failures = [];
 
 export async function generate(p, model, o) {
   const task = /\[TASK:(\w+)\]/.exec(o.prompt)[1];
-  calls.push({ model, task, prompt: o.prompt, attachments: o.attachments || [], history: o.history || [], all: o.prompt + '\n' + (o.attachments || []).map((a) => a.text).join('\n'), attached: (o.attachments || []).map((a) => a.text).join('\n\n'), maxTokens: o.maxTokens, images: o.images?.length || 0, labels: (o.images || []).map((i) => i.label), session: o.session, search: o.search });
+  calls.push({ model, task, prompt: o.prompt, attachments: o.attachments || [], history: o.history || [], all: o.prompt + '\n' + (o.attachments || []).map((a) => a.text).join('\n'), attached: (o.attachments || []).map((a) => a.text).join('\n\n'), maxTokens: o.maxTokens, images: o.images?.length || 0, labels: (o.images || []).map((i) => i.label), session: o.session, search: o.search, bundle: o.bundle });
   if (o.singleRequest) Object.assign(calls.at(-1), { singleRequest: true, notesHtml: o.notesHtml });
   const f = failures.find((x) => (!x.model || x.model === model) && (!x.task || x.task === task) && (!x.prompt || x.prompt.test(o.prompt)));
   if (f?.reply) return { text: f.reply, session: f.session, truncated: f.truncated, usage: { in: 1, out: 1 } };
