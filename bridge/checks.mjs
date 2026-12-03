@@ -89,6 +89,17 @@ const runLong = (cmd, args, inherit, { shell = WIN, visible = inherit } = {}) =>
   c.on('close', (code) => resolve(code === 0));
 });
 
+/**
+ * Windows: run `command` in a new terminal window. The line goes to cmd VERBATIM: Node would otherwise escape the quotes as \",
+ * which cmd does not understand, so `start` read part of the window title as the program ("Windows cannot find 'sign-in\'").
+ * /s removes only the outer pair of quotes, so a quoted program path inside survives. `hold` = /k keeps the window open.
+ */
+export function openTerminal(title, command, hold = '/k') {
+  const c = spawn('cmd.exe', ['/d', '/s', '/c', `"start "${title}" cmd.exe /s ${hold} "${command}""`], { detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true });
+  c.on('error', () => {});
+  c.unref();
+}
+
 let geminiLoginWindow;
 
 /** Fixes. Each returns { ok, detail }. */
@@ -152,7 +163,7 @@ export const fixes = {
     const bin = findClaude();
     if (!bin) return { ok: false, detail: 'Install the Claude CLI first.' };
     if (inherit) { const ok = await runLong(`"${bin}"`, ['auth', 'login'], true); return { ok, detail: 'Claude sign-in finished' }; }
-    if (WIN) { spawn('cmd', ['/c', 'start', '"Claude sign-in"', 'cmd', '/k', `"${bin}" auth login`], { detached: true, stdio: 'ignore', windowsHide: false }).unref(); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
+    if (WIN) { openTerminal('Claude sign-in', `"${bin}" auth login`); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
     return { ok: false, detail: 'Run `claude auth login` in a terminal, then check again.' };
   }
 };
