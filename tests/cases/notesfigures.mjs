@@ -109,6 +109,8 @@ assert.ok(file.includes('[03:05] gears transmit motion'), 'matching transcript l
 assert.ok(!file.includes('[05:02]'), 'speech of another section stays out');
 assert.ok(!file.includes('unrelated chatter'), 'only what the request needs');
 assert.ok(file.includes('Spur Gear Helical Gear') && file.includes('PROCESSING LOG'));
+const byFrame = sourcesFile({ result: { sourceRecord: record }, figures: [], picked, sections, request: 'find a photo like F13' });
+assert.ok(byFrame.includes('F13 [05:10] Revolute pair R'), 'retrieve explicitly referenced slide OCR outside the section time window');
 assert.equal(sourcesFile({ result: { title: 'x' }, figures: [], request: 'hi' }), '');
 
 // which figure pictures go along

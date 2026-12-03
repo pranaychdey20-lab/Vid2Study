@@ -500,6 +500,7 @@ async function load() {
   $('mediaResolution').value = S.mediaResolution;
   $('detail').value = S.detail;
   $('webSearch').checked = S.webSearch !== false;
+  $('braveImageKey').value = S.braveImageKey;
   $('writeFullTranscript').checked = S.writeFullTranscript !== false;
   $('practiceQuestions').checked = S.practiceQuestions !== false;
   $('researchReferences').checked = S.researchReferences !== false;
@@ -572,6 +573,7 @@ function readForm() {
     mediaResolution: $('mediaResolution').value,
     detail: $('detail').value,
     webSearch: $('webSearch').checked,
+    braveImageKey: $('braveImageKey').value.trim(),
     maxFrames: clamp($('maxFrames').value, 1, 60, 10),
     maxWidth: clamp($('maxWidth').value, 480, 3840, 1600),
     deleteAfter: $('deleteAfter').checked,

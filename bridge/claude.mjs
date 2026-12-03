@@ -75,7 +75,14 @@ export function runClaude({ model, prompt: asked, system, images: pictures = [],
     args.push('--input-format', 'stream-json', '--verbose');
     stdin = JSON.stringify({
       type: 'user',
-      message: { role: 'user', content: [...attachments.map((a) => ({ type: 'document', title: a.name, source: { type: 'text', media_type: 'text/plain', data: a.text } })), ...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mime || 'image/png', data: im.b64 } })), { type: 'text', text: prompt }] }
+      message: { role: 'user', content: [
+        ...attachments.map(a => ({ type: 'document', title: a.name, source: { type: 'text', media_type: 'text/plain', data: a.text } })),
+        ...images.flatMap(im => [
+          ...(im.label ? [{ type: 'text', text: im.label }] : []),
+          { type: 'image', source: { type: 'base64', media_type: im.mime || 'image/png', data: im.b64 } }
+        ]),
+        { type: 'text', text: prompt }
+      ] }
     }) + '\n';
   }
   const env = { ...process.env };

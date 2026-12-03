@@ -234,6 +234,9 @@
     <label class="check"><input id="webSearch" type="checkbox"> Use web search for notes and practice questions</label>
     <div class="hint">Notes look up specific gaps. Practice papers use model search where supported or receive search results from Vid2Study.</div>
     <div class="hint">Checks names and facts and adds short background. Gemini (Google Search), Anthropic and OpenRouter models search by themselves. For every other model (Groq, OpenAI, DeepSeek, Ollama, ...) the extension searches DuckDuckGo and Wikipedia itself, with no key, and gives the writer the results. Search may cost extra on some plans.</div>
+    <label for="braveImageKey">Brave Search API key (optional)</label>
+    <input id="braveImageKey" type="password" autocomplete="off">
+    <div class="hint">Enables Brave for the assistant’s web and image search. Turn on Web Search in the assistant to show the Brave toggle. With the toggle off, Brave is used as a fallback. <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">Check endpoint access for your API plan</a>.</div>
     <label for="maxFrames">Max figures in the notes and PDF, per hour of lecture (default 10)</label>
     <input id="maxFrames" type="number" min="1" max="60" step="1">
     <div class="hint">A cap, not a target: only frames the Strong AI placed, or important frames (maps, charts, diagrams, tables, code, formulas the vision model rated well) are shown, so a long video with two important frames gets two.</div>
