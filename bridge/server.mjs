@@ -1,6 +1,9 @@
 /**
  * Local bridge for the Vid2Study extension (a Chrome extension cannot start Playwright or local CLIs).
  *   GET  /health            -> { ok, backends }
+ *   GET  /stt/engines       -> { engines: [...] } the optional local transcribers (localstt.mjs), installed or not, with install sizes
+ *   POST /stt/transcribe?engine=rishi&language=en (body: 16 kHz WAV) -> { segments }
+ *   POST /setup/pick-folder -> { dir } (the system's folder dialog) ; POST /setup/stt { engine, dir } -> start an install there
  *   POST /generate          -> { backend, model, prompt, system?, images?:[{mime,b64}], json?, effort? }
  *                              reply { text, usage:{in,out}, truncated }
  *   POST /youtube/subs      -> { id } -> { text, lang }  captions through yt-dlp (youtube.mjs)
@@ -23,6 +26,7 @@ import { geminiBrowserSession, needsGeminiBrowser, parseModel } from './gemini-s
 import { statSync, createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import * as yt from './youtube.mjs';
+import * as localStt from './localstt.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.BRIDGE_PORT || 8787);
@@ -96,9 +100,26 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && req.url.startsWith('/setup/')) {
       const what = req.url.slice(7); // fix: playwright | claude | chrome ; login: gemini | claude
+      if (what === 'pick-folder') return send(res, 200, { dir: localStt.pickFolder() }, okOrigin);
+      if (what === 'stt') { // install a local transcriber into the folder the student chose
+        let body = '';
+        for await (const c of req) { body += c; if (body.length > 10000) return send(res, 413, { error: { message: 'Request too large.' } }, okOrigin); }
+        const j = JSON.parse(body || '{}');
+        return send(res, 200, localStt.install(String(j.engine || ''), typeof j.dir === 'string' ? j.dir : ''), okOrigin);
+      }
       const table = { ytdlp: fixes.ytdlp, playwright: fixes.playwright, claude: fixes.claude, chrome: fixes.chrome, 'login-gemini': fixes.geminiLogin, 'login-claude': fixes.claudeLogin, 'login-codex': fixes.codexLogin, 'login-codex-profile': fixes.codexProfileLogin };
       if (!table[what]) return send(res, 404, { error: { message: 'Unknown setup step.' } }, okOrigin);
       return send(res, 200, await table[what](), okOrigin);
+    }
+    // ---- free local speech-to-text (localstt.mjs) ----
+    if (req.method === 'GET' && req.url === '/stt/engines') return send(res, 200, { engines: localStt.engines() }, okOrigin);
+    if (req.method === 'POST' && req.url.startsWith('/stt/transcribe')) {
+      let size = 0; const chunks = [];
+      for await (const c of req) { size += c.length; if (size > 40 * 1048576) return send(res, 413, { error: { message: 'Audio piece too large.' } }, okOrigin); chunks.push(c); }
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+      const q = new URL(req.url, 'http://x').searchParams;
+      return send(res, 200, await localStt.transcribe(q.get('engine') || '', Buffer.concat(chunks), { language: q.get('language') || 'en', signal: ac.signal }), okOrigin);
     }
     // ---- YouTube via yt-dlp (captions / audio / video without playing the video) ----
     if (req.method === 'GET' && req.url === '/youtube/status') return send(res, 200, yt.ytdlpStatus(), okOrigin);

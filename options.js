@@ -5,7 +5,7 @@ import { listModels, detectProvider, nativeBridge, signInGemini } from './lib/ll
 import { sttModelsFor } from './lib/stt.js';
 import { checkModel, checkVision } from './lib/modelcheck.js';
 import { needsGeminiSignIn } from './lib/stagefix.js';
-import { loadSettings, saveSettings, KNOWN_SERVICES, PROVIDER_TYPES, PRESETS, BRIDGE_TYPES, BRIDGE_BASE, providerModelIds as modelIds } from './lib/settings.js';
+import { loadSettings, saveSettings, KNOWN_SERVICES, PROVIDER_TYPES, PRESETS, BRIDGE_TYPES, BRIDGE_BASE, providerModelIds as modelIds, uniqueName } from './lib/settings.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -33,7 +33,7 @@ function drawProviders() {
   $('providers').innerHTML = S.providers.map((p) => `
     <div class="prov" data-id="${esc(p.id)}">
       <h3>${esc(p.name || 'Provider')}</h3>
-      <label>Name</label><input type="text" data-f="name" value="${esc(p.name)}">
+      <label>Name</label><input type="text" data-f="name" value="${esc(p.name)}"><div class="hint" data-namemsg style="color:var(--red)"></div>
       <label>Type</label>
       <select data-f="type">${Object.entries(PROVIDER_TYPES).map(([k, v]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <label>Base URL</label><input type="text" data-f="baseUrl" value="${esc(p.baseUrl)}" placeholder="${esc(PROVIDER_TYPES[p.type].base)}">
@@ -60,7 +60,7 @@ const SLOTS = [
   { k: 'cheap', prov: 'cheapProv', model: 'cheapModel', optional: true },
   { k: 'strong', prov: 'strongProv', model: 'strongModel' },
   { k: 'vision', prov: 'visionProv', model: 'visionModel', optional: true, none: 'Same as Cheap AI' },
-  { k: 'stt', prov: 'sttProv', model: 'sttModel', optional: true, none: 'This computer (free, slower)', openaiOnly: true, suggest: (p) => (p ? sttModelsFor(p) : []) },
+  { k: 'stt', prov: 'sttProv', model: 'sttModel', optional: true, none: 'None: only the local transcribers below', openaiOnly: true, suggest: (p) => (p ? sttModelsFor(p) : []) },
   { k: 'video', prov: 'videoProv', model: 'videoModel', gemini: true },
   { k: 'notes', prov: 'notesProv', model: 'notesModel' },
   { k: 'digest', prov: 'digestProv', model: 'digestModel', optional: true, none: 'Same as Cheap AI' },
@@ -128,6 +128,37 @@ $('cheapPool')?.addEventListener('change', e => {
   save();
 });
 $('cheapPool')?.addEventListener('click', (e) => { if (e.target.dataset.a !== 'rmCheap') return; S.cheapPool.splice(Number(e.target.closest('.row').dataset.i), 1); drawCheapPool(); save(); });
+
+// ---------- speech-to-text fallbacks (other services, or the same one with another account's key) ----------
+const sttProviders = () => S.providers.filter((p) => p.type === 'openai');
+function drawSttPool() {
+  const el = $('sttPool');
+  if (!el) return;
+  el.innerHTML = (S.sttPool || []).map((r, i) => {
+    const models = sttModelsFor(S.providers.find((p) => p.id === r.provider));
+    return `<div class="row" data-i="${i}" style="margin-bottom:6px">
+    <b style="min-width:22px">${i + 2}.</b>
+    <select data-p="provider">${sttProviders().map((p) => `<option value="${esc(p.id)}" ${p.id === r.provider ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <select data-p="model" aria-label="Speech model">${[...new Set([r.model, ...models].filter(Boolean))].map((m) => `<option ${m === r.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+    <button type="button" data-a="rmStt">Remove</button></div>`;
+  }).join('') || '<div class="hint">No fallbacks yet.</div>';
+}
+$('addStt')?.addEventListener('click', () => {
+  const p = sttProviders().find((x) => x.id !== S.stt.provider && !(S.sttPool || []).some((r) => r.provider === x.id)) || sttProviders()[0];
+  if (!p) { setMsg($('saveMsg'), 'Add a speech provider (for example Groq, with a key) under AI providers first.', false); return; }
+  (S.sttPool ||= []).push({ provider: p.id, model: sttModelsFor(p)[0] });
+  drawSttPool();
+  save();
+});
+$('sttPool')?.addEventListener('change', (e) => {
+  const i = Number(e.target.closest('.row')?.dataset.i);
+  if (!S.sttPool?.[i]) return;
+  if (e.target.dataset.p === 'provider') S.sttPool[i] = { provider: e.target.value, model: sttModelsFor(S.providers.find((p) => p.id === e.target.value))[0] };
+  else S.sttPool[i] = { ...S.sttPool[i], model: e.target.value };
+  drawSttPool();
+  save();
+});
+$('sttPool')?.addEventListener('click', (e) => { if (e.target.dataset.a !== 'rmStt') return; S.sttPool.splice(Number(e.target.closest('.row').dataset.i), 1); drawSttPool(); save(); });
 
 const CUSTOM_MODEL = '__vid2study_enter_custom_model__';
 
@@ -243,7 +274,7 @@ async function autoDetect(id) {
     if (status()) setMsg(status(), 'Could not tell which service this key belongs to. Enter the Base URL.', false);
     return;
   }
-  if (isStockName(p.name)) p.name = hit.name;
+  if (isStockName(p.name)) p.name = uniqueName(hit.name, p.id, S.providers);
   if (p.type !== hit.type || (p.baseUrl && p.baseUrl !== hit.baseUrl)) clearProviderModels(id);
   Object.assign(p, { type: hit.type, baseUrl: hit.baseUrl, models: hit.models });
   drawProviders();
@@ -269,7 +300,13 @@ $('providers').addEventListener('input', (e) => {
     drawProviders();
     return;
   }
-  if (f === 'name') { box.querySelector('h3').textContent = p.name || 'Provider'; fillSelects(); }
+  if (f === 'name') {
+    const free = uniqueName(p.name, p.id, S.providers.slice(0, S.providers.indexOf(p)));
+    const msg = box.querySelector('[data-namemsg]');
+    if (msg) msg.textContent = free === p.name ? '' : `Another provider is already called "${p.name}". This one will be saved as "${free}" unless you rename it.`;
+    box.querySelector('h3').textContent = p.name || 'Provider';
+    fillSelects();
+  }
   if (f === 'apiKey') { p.models = []; detectSoon(p.id); }
   if (f === 'baseUrl') { p.models = []; fetchSoon(p.id); }
 });
@@ -330,12 +367,14 @@ $('providers').addEventListener('click', async (e) => {
       S[slot.k] = { provider, model: '' };
     }
     S.cheapPool = (S.cheapPool || []).filter((r) => r.provider !== id);
+    S.sttPool = (S.sttPool || []).filter((r) => r.provider !== id);
     drawProviders();
   }
 });
 $('addProv').addEventListener('click', () => {
   const pr = PRESETS[Number($('preset').value)];
-  S.providers.push({ id: `p_${Math.random().toString(36).slice(2, 8)}`, name: pr.auto ? 'New provider' : pr.name, type: pr.type, baseUrl: pr.base, apiKey: '', models: [] });
+  const newId = `p_${Math.random().toString(36).slice(2, 8)}`;
+  S.providers.push({ id: newId, name: uniqueName(pr.auto ? 'New provider' : pr.name, newId, S.providers), type: pr.type, baseUrl: pr.base, apiKey: '', models: [] });
   drawProviders();
   persistSoon();
   if (BRIDGE_TYPES.includes(pr.type)) autoToken(); else document.querySelector('.prov:last-child [data-f="apiKey"]')?.focus();
@@ -381,6 +420,64 @@ async function bridgeCall(path, method = 'GET') {
   if (res.status === 401) throw new Error('The bridge is running but the token is wrong. Paste the token from bridge/token.txt.');
   return res.json();
 }
+// ---------- the optional local transcribers: Install (size first, then a folder) / Installed ----------
+let sttTimer = 0;
+const gb = (bytes) => `${(bytes / 1e9).toFixed(bytes < 1e9 ? 2 : 1)} GB`;
+async function bridgeUp() {
+  const up = await fetch(`${bridgeUrl()}/ping`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
+  if (up) return true;
+  const r = await nativeBridge('start');
+  if (r.ok) await autoToken();
+  return r.ok;
+}
+async function bridgeSend(path, body) {
+  const res = await fetch(`${bridgeUrl()}${path}`, { method: 'POST', headers: { 'x-bridge-token': bridgeTok(), 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(600000) });
+  if (res.status === 401) throw new Error('The bridge is running but the token is wrong. Paste the token from bridge/token.txt.');
+  return res.json();
+}
+async function drawLocalStt() {
+  clearTimeout(sttTimer);
+  const box = $('localStt');
+  let engines = null, why = `The local helper (bridge) is not running. Start it under Local helper below (or run ${STARTER} once), then this list fills in.`;
+  try {
+    const r = await bridgeCall('/stt/engines');
+    if (Array.isArray(r?.engines)) engines = r.engines; else why = 'The running bridge is an older one: stop it and start it again (Local helper below).';
+  } catch (e) { if (!/fetch|abort/i.test(e.message)) why = e.message; }
+  if (!engines) { box.innerHTML = `<div class="hint">${esc(why)}</div><div class="row"><button type="button" data-a="sttRefresh">Check again</button></div>`; return; }
+  box.innerHTML = engines.map((e, i) => {
+    const busy = e.installing;
+    const line = e.ok ? `Installed \u2713 ${e.model}${e.device ? ` on the ${e.device}` : ''} · ${e.dir}`
+      : busy ? `${busy.step}${busy.percent != null ? ` ${busy.percent}%` : ''}... You can keep using this page.`
+      : e.installError ? `Install failed: ${e.installError}`
+      : e.install?.ok ? `Not installed. Download about ${gb(e.install.download)}, about ${gb(e.install.disk)} on disk.` : `Not installed. ${e.install?.detail || ''}`;
+    return `<div class="prov" data-engine="${esc(e.id)}"><h3>${i + 1 + (S.sttPool?.length || 0) + (S.stt.provider ? 1 : 0)}. ${esc(e.name)}</h3>
+      <div class="hint">${esc(e.about)}</div>
+      <div class="hint"><b>Speed:</b> ${esc(e.speed || '')}<br><b>Accuracy</b> (Indian-accented lecture test): ${esc(e.accuracy || '')}<br><b>Size:</b> ${esc(e.size || '')}</div>
+      <div class="row"><button type="button" data-a="sttInstall" ${e.ok || busy || !e.install?.ok ? 'disabled' : ''}>${e.ok ? 'Installed \u2713' : busy ? 'Installing...' : 'Install'}</button></div>
+      <div class="msg ${e.ok ? 'ok' : e.installError ? 'bad' : ''}">${esc(line)}</div></div>`;
+  }).join('');
+  box.engines = engines;
+  if (engines.some((e) => e.installing)) sttTimer = setTimeout(drawLocalStt, 2000);
+}
+$('localStt').addEventListener('click', async (ev) => {
+  const a = ev.target.dataset.a;
+  if (a === 'sttRefresh') { drawLocalStt(); return; }
+  if (a !== 'sttInstall') return;
+  const e = $('localStt').engines?.find((x) => x.id === ev.target.closest('[data-engine]').dataset.engine);
+  if (!e?.install?.ok) return;
+  if (!confirm(`Install the ${e.name}?\n\nIt downloads about ${gb(e.install.download)} and uses about ${gb(e.install.disk)} of disk space.\n\nNext, choose the folder to install it in (any drive, for example D:).`)) return;
+  ev.target.disabled = true;
+  try {
+    if (!(await bridgeUp())) throw new Error(`The local helper could not be started. Run ${STARTER} once, then press Install again.`);
+    const { dir } = await bridgeSend('/setup/pick-folder');
+    if (!dir) { ev.target.disabled = false; return; }
+    if (!confirm(`Install the ${e.name} (about ${gb(e.install.disk)}) into:\n\n${dir}`)) { ev.target.disabled = false; return; }
+    const r = await bridgeSend('/setup/stt', { engine: e.id, dir });
+    if (!r.ok) throw new Error(r.detail || r.error?.message || 'The install could not start.');
+  } catch (err) { alert(err.message); }
+  drawLocalStt();
+});
+
 const FIXES = { ytdlp: ['Update now', 'ytdlp'], playwright: ['Install playwright-core', 'playwright'], chrome: ['Install Chrome', 'chrome'], claude: ['Install Claude CLI', 'claude'] };
 const LABELS = { node: 'Node', playwright: 'playwright-core', chrome: 'Google Chrome', claude: 'Claude CLI', ytdlp: 'yt-dlp (YouTube without listening)' };
 let sessionCheck;
@@ -496,7 +593,7 @@ async function load() {
   showEngine();
   $('downloadFirst').checked = S.downloadFirst !== false;
   $('useVision').checked = S.useVision;
-  for (const id of ['sceneThreshold', 'sampleSeconds', 'ocrMinWords', 'chunkMinutes', 'shortVideoMinutes', 'writerImages', 'trimTokens', 'screenImages', 'maxRequestMB', 'screenKeepPerHour', 'asrModel', 'asrLanguage', 'listenSpeed', 'downloadMaxHours']) $(id).value = S[id];
+  for (const id of ['sceneThreshold', 'sampleSeconds', 'ocrMinWords', 'chunkMinutes', 'shortVideoMinutes', 'writerImages', 'trimTokens', 'screenImages', 'maxRequestMB', 'screenKeepPerHour', 'asrLanguage', 'listenSpeed', 'downloadMaxHours']) $(id).value = S[id];
   $('mediaResolution').value = S.mediaResolution;
   $('detail').value = S.detail;
   $('webSearch').checked = S.webSearch !== false;
@@ -518,6 +615,8 @@ async function load() {
   await showFileHint();
   await autoToken();
   refreshSessions().catch(() => {});
+  drawSttPool();
+  drawLocalStt().catch(() => {});
 }
 
 const refreshVisibleSessions = () => {
@@ -541,11 +640,12 @@ function readForm() {
   const clamp = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || d));
   const modelSettings = Object.fromEntries(SLOTS.map(slot => [slot.k, { ...S[slot.k] }]));
   const cheapPool = S.cheapPool.filter(row => row.model).map(row => ({ ...row }));
+  const sttPool = (S.sttPool || []).filter(row => row.model).map(row => ({ ...row }));
   const engine = $('engine').value;
   const num = (id, lo, hi, d) => Math.min(hi, Math.max(lo, Number($(id).value) || d));
   return {
-    providers: S.providers.map((p) => ({ ...p, baseUrl: (p.baseUrl || '').replace(/\/+$/, '') })),
-    engine, ...modelSettings, cheapPool,
+    providers: S.providers.map((p, i, all) => ({ ...p, name: uniqueName(p.name, p.id, all.slice(0, i)), baseUrl: (p.baseUrl || '').replace(/\/+$/, '') })),
+    engine, ...modelSettings, cheapPool, sttPool,
     useVision: $('useVision').checked,
     downloadFirst: $('downloadFirst').checked,
     downloadMaxHours: num('downloadMaxHours', 0, 48, 3),
@@ -567,7 +667,6 @@ function readForm() {
     trimTokens: Math.max(0, Math.round(Number($('trimTokens').value) || 0)),
     debugDump: $('debugDump').checked,
     listenSpeed: num('listenSpeed', 1, 3, 2),
-    asrModel: $('asrModel').value,
     asrLanguage: $('asrLanguage').value.trim().toLowerCase() || 'en',
     thinkingLevel: $('thinkingLevel').value,
     mediaResolution: $('mediaResolution').value,

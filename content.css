@@ -85,7 +85,9 @@
 .rstat { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .tag { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .06em; border: 1px solid var(--k); padding: 1px 5px; background: var(--w); }
 .tag.on { background: var(--k); color: var(--w); }
-.tag.bad { color: var(--red); border-color: var(--red); }
+.tag.bad { color: var(--w); background: var(--red); border-color: var(--red); }
+.tag.good { color: var(--w); background: #147742; border-color: #147742; }
+.mod .tag { margin-left: 4px; font-size: 10px; text-transform: none; letter-spacing: .04em; }
 .rbtns { grid-column: 2; display: flex; gap: 4px; flex-wrap: wrap; }
 .rbtns .btn { padding: 3px 7px; font-size: 10px; }
 .rline { grid-column: 2; font-family: var(--mono); font-size: 11px; }

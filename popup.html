@@ -12,11 +12,19 @@
   label.check { margin: 0; }
   .msg { min-height: 1em; margin: 0; }
   .row button { flex: 1; }
+  #unfinished { border: 2px solid var(--k); padding: 8px; max-height: 280px; overflow: auto; }
+  .uhead, .uitem .row { display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+  .uitem { border-top: 1px solid var(--k); padding-top: 8px; margin-top: 8px; }
+  .uitem small { display: block; margin: 3px 0 6px; word-break: break-word; }
 </style>
 </head>
 <body>
 <div class="top"><h1>Vid2Study</h1></div>
 <div class="body">
+  <div id="unfinished" hidden>
+    <div class="uhead"><b>Notes in progress</b><button id="resumeAll" type="button">Resume all</button><button id="allOpen" type="button" title="Saved notes, Unfinished notes tab">All</button></div>
+    <div id="ulist"></div>
+  </div>
   <div class="site" id="site">...</div>
   <label class="check"><input type="checkbox" id="siteOn"> Enable on this site</label>
   <div class="row"><button id="scan" class="primary" type="button">Scan this page now</button></div>

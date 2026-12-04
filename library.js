@@ -1,4 +1,4 @@
-/** "Saved notes": every summary kept in the browser (IndexedDB), with open / delete. */
+/** "Saved notes": every summary kept in the browser (IndexedDB), with open / delete; and a second tab of unfinished notes to resume. */
 import { listResults, deleteResult } from './lib/db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,6 +39,7 @@ $('list').addEventListener('click', async (e) => {
       }
       all = await listResults();
       draw();
+      loadOpen();
       $('status').textContent = ({ del: 'Notes deleted.', transcript: 'Transcript and processing data deleted.', logs: 'Linked logs deleted.', frames: 'Frame images deleted.' })[a];
     } catch (error) {
       $('status').textContent = error.message || String(error);
@@ -47,7 +48,52 @@ $('list').addEventListener('click', async (e) => {
     }
   }
 });
-$('q').addEventListener('input', draw);
+$('q').addEventListener('input', () => { draw(); drawOpen(); });
+
+// ---------- Unfinished notes: stopped, failed, interrupted or paused summaries, resumed from their saved progress ----------
+let open = [], tab = new URLSearchParams(location.search).get('tab') === 'unfinished' ? 'open' : 'done', poll = 0;
+const STATE = { stopped: 'STOPPED', error: 'FAILED', paused: 'PAUSED: MODEL DID NOT WORK', running: 'RUNNING', queued: 'WAITING' };
+async function loadOpen() {
+  open = (await chrome.runtime.sendMessage({ type: 'GET_RESUMABLE' }).catch(() => null))?.items || [];
+  $('tabOpen').textContent = `Unfinished notes (${open.filter(i => !['running', 'queued'].includes(i.status)).length})`;
+  $('tabDone').textContent = `Notes (${all.length})`;
+  drawOpen();
+  clearTimeout(poll);
+  if (open.some(i => ['running', 'queued'].includes(i.status))) poll = setTimeout(loadOpen, 3000);
+}
+function drawOpen() {
+  const q = $('q').value.trim().toLowerCase();
+  const rows = open.filter(r => !q || `${r.title} ${r.course}`.toLowerCase().includes(q)).reverse();
+  $('openList').innerHTML = rows.map(r => `<div class="item" data-id="${esc(r.id)}">
+      <h3>${esc(r.title || r.url)}</h3>
+      <span class="state ${esc(r.status)}">${STATE[r.status] || esc(r.status)}</span>
+      <div class="meta">${esc(r.course || '')}${r.course ? ' · ' : ''}${r.combined ? 'Combined notes · ' : ''}${esc(r.live || r.message || '')}</div>
+      ${['running', 'queued'].includes(r.status) ? '' : `<div class="row">
+        <button type="button" class="primary" data-a="resume">Resume</button>
+        ${r.status === 'paused' ? '<button type="button" data-a="model">Change model</button>' : ''}
+        <button type="button" data-a="discard">Delete unfinished work</button></div>`}
+    </div>`).join('') || '<div class="hint">No unfinished notes. A summary that is stopped, fails, waits for a model or is cut off by closing the browser is listed here, ready to resume.</div>';
+}
+function showTab(next) {
+  tab = next;
+  $('tabDone').setAttribute('aria-selected', String(tab === 'done'));
+  $('tabOpen').setAttribute('aria-selected', String(tab === 'open'));
+  $('list').hidden = tab !== 'done';
+  $('openList').hidden = tab !== 'open';
+  $('clearProcessing').parentElement.hidden = tab !== 'done';
+}
+$('tabDone').addEventListener('click', () => showTab('done'));
+$('tabOpen').addEventListener('click', () => showTab('open'));
+$('openList').addEventListener('click', async (e) => {
+  const a = e.target.dataset.a, id = e.target.closest('.item')?.dataset.id;
+  if (!a || !id) return;
+  if (a === 'discard' && !confirm('Delete this unfinished work? Its saved progress (transcript, slides, written parts) is deleted, so starting it again begins from the start. Finished notes are not touched.')) return;
+  const type = { resume: 'RESUME_JOB', model: 'OPEN_MODEL_FIX', discard: 'DISCARD_ITEM' }[a];
+  const reply = await chrome.runtime.sendMessage({ type, id }).catch(error => ({ error: error.message }));
+  $('status').textContent = reply?.error || { resume: 'Resumed from the saved progress. It runs in the background; progress shows here and in the lectures list.', model: '', discard: 'Unfinished work deleted.' }[a];
+  await loadOpen();
+});
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.queue) loadOpen(); });
 $('clearProcessing').addEventListener('click', async () => {
   const includeFigures = $('includeFigures').checked;
   const message = 'Delete the activity log, debug dumps, saved transcripts, unfinished processing drafts, and unused frames?' +
@@ -69,3 +115,5 @@ $('clearProcessing').addEventListener('click', async () => {
 });
 all = await listResults().catch(() => []);
 draw();
+showTab(tab);
+await loadOpen();

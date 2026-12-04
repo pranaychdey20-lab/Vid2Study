@@ -10,7 +10,7 @@ Heavy work is done **locally with algorithms**; AI only **writes** the notes. Ne
 
 ```
 captions (page / .vtt)  ─┐
-else audio -> Whisper    ─┴-> segments {start,end,text}
+else audio -> STT chain  ─┴-> segments {start,end,text}   (cloud services in order, then local Parakeet / Rishi via the bridge)
 video -> sample grid every ~2 s (YouTube ~1 s, <= 600). Seekable video: COARSE + REFINE (`scanRefine`, default 2:
       read every 2nd sample, fill in the ones between where the picture changed AND the interval after a change;
       1 = every sample). MotionMask learns the presenter's camera box and ignores it. -> scene change? ->
@@ -104,7 +104,7 @@ For a local file or a downloaded YouTube stream, `runLocalPipeline` runs the tra
 ## Where things are (entry points first)
 | File | What |
 |---|---|
-| `manifest.json` | MV3. CSP `extension_pages` must keep `'wasm-unsafe-eval'` (Whisper + Tesseract are WASM). `cross_origin_embedder_policy` / `cross_origin_opener_policy` make extension pages cross-origin isolated so Whisper (CPU) runs on several threads (`lib/asr.js`, `crossOriginIsolated`); every remote resource must be fetched with fetch() (CORS mode), never `<img>`/`<script>` from another origin. |
+| `manifest.json` | MV3. CSP `extension_pages` must keep `'wasm-unsafe-eval'` (Tesseract is WASM). `cross_origin_embedder_policy` / `cross_origin_opener_policy` make extension pages cross-origin isolated; every remote resource must be fetched with fetch() (CORS mode), never `<img>`/`<script>` from another origin. |
 | `background.js` | Service worker: job queue (`enqueue/pump/finish/start`), content-script registration, request sniffing, relays `PAGE_CAPTURE_*` to the tab. Settings validated in `start()`. |
 | `offscreen.js` | Worker page that runs a job (`runJob`): fetches video, builds the YouTube grabber, `youtubeAudio` (live audio from the tab). Only `chrome.runtime` exists here, so **settings travel inside the job message**. |
 | `content.js` + `adapters/*` | Content script (Shadow DOM UI). `adapters/youtube.js` = YouTube capture (listen at 2x + frame grabs) on the page's own `<video>`. It normally runs in a **helper window** (see Message flow), not the tab the user watches. (An embedded-iframe player was tried and dropped: YouTube answers "This video is unavailable" for it inside youtube.com.) `adapters/util.js` = shared helpers (`parseCaptions`, `youtubeCaptions`, `grabFrame`). Classic scripts, no imports. |
@@ -118,8 +118,10 @@ For a local file or a downloaded YouTube stream, `runLocalPipeline` runs the tra
 | `lib/pipeline.js` | `runPipeline` dispatches: `engine !== 'gemini'` -> `local-pipeline.js`; else legacy Gemini path. Also exports `pool`, `unfence`, `figureMd`, `splitFinal`. |
 | `lib/local-pipeline.js` | **The main pipeline** (`runLocalPipeline`). Resumable via IndexedDB `drafts`. Pure helpers exported: `mergeRepeats`, `chooseFigures`, `insertFrames`, `splitFull`, `topicList`. |
 | `lib/prompts.js` | All prompts. Local engine: `chunkPrompt`, `writePrompt` (incl. the STEPS and CODE output rules), `visionPrompt`, `outputsPrompt`, `ENGLISH_RULE`. Rest is legacy. |
-| `lib/asr.js` | Whisper (vendored transformers.js): `transcribeAudio`, `whisperOptions`, `createLiveAudio` (live source), `makeTimeMap`. |
+| `lib/asr.js` | Audio helpers only (the browser Whisper was REMOVED: slower and less accurate than the local transcribers): `decodeMono16k`, `isSilent`, `cleanSegments`, `looksHallucinated`, `createLiveAudio`, `makeTimeMap`, `asrLang`. |
 | `lib/stt.js` | Cloud speech-to-text (`/audio/transcriptions`, Groq/OpenAI): `transcribeCloud`. Same contract as `transcribeAudio`. |
+| Speech-to-text chain (`lib/stt.js`, `bridge/localstt.mjs`) | `transcribe` in local-pipeline.js tries `sttChain(settings)` (`stt` + `sttPool`, cloud, `quick` = a 429 hands over at once via `gfetch {retry429:false}`), then `usableEngines(localEngines())` (installed, language-capable) via `transcribeLocal` -> bridge `/stt/transcribe?engine=`. Each step resumes from the last saved piece. Engines (bridge, fastest first): `parakeet.mjs` (Parakeet TDT 0.6B v2 ONNX, English only, persistent Python worker `parakeet_worker.py`, DirectML / Core ML; install = uv + Python + onnxruntime into `<dir>/env`, model into `<dir>/model`, SHA-256 checked) and `whisper.mjs` (Rishi transcriber, whisper.cpp 1.8.3 + large-v3-turbo-q5_0). `sttfiles.mjs`: `bridge/stt.json` install dirs, downloads, free space, `pickFolder` (system dialog). Routes: `/stt/engines` (with install sizes), `/setup/pick-folder`, `/setup/stt {engine, dir}`. Options lists them with Install (size confirm -> folder -> confirm). |
+| `lib/queue-recovery.js` | The queue and `tx_` captions live in `chrome.storage.local`. Unfinished summaries are `paused` / `stopped` / `error` = resumable (popup "Unfinished notes", drawer, video card; messages `GET_RESUMABLE`, `RESUME_ITEM`, `DISCARD_ITEM`). Browser start / extension reload turns running + queued into `stopped`; nothing restarts by itself. Speech pieces are saved in `draft.asr` whatever the recogniser. `gfetch` reports a 429 asking > 90 s at once. Saved notes page has a second tab (library.js `loadOpen`, `?tab=unfinished`); `DISCARD_ITEM` also deletes the progress (`deleteProgress` prefix delete; never a finished result). Drawer tags come from `getStates` (`notes: own|combined` via `combinedNotes()` = `result.sourceUrls`, older ones by course + video title; `unfinished: own|combined`). Saved work is checked before reuse (`transcriptProblem` / `draftTranscriptProblem` / `forgetTranscript` in stt.js; `draft.transcriptOk`, `fromCaptions`, `badTranscript`; `doubtfulVideos` in combined.js): a doubtful fresh transcript pauses at `stt` before any writing, a second identical result is accepted. |
 | `lib/audiofile.js`, `lib/mp4audio.js` | Stream audio out of big MP4/M4A/WAV without decoding the whole file (WebCodecs). `openAudioSource`. |
 | `lib/segments.js`, `lib/spool.js` | HLS (fMP4 only) / DASH (static) manifest -> parallel in-order segment download (`downloadManifest`, used by offscreen for `.m3u8`/`.mpd` video jobs). `createSpool` keeps bytes in RAM up to ~768 MB, then spills to OPFS (also used by `download-pipeline.js`); `clearSpool` runs after each job. |
 | `lib/log.js`, `logs.html/js` | Activity log. `log.info / log.alert (yellow) / log.error (red)` (scope, msg, data). Stored in `chrome.storage.local` `activityLog` (last 1500) by the service worker; other pages forward via a `LOG` message. `tapConsole()` also records every `console.warn/error` and uncaught error. Never log secrets: `clean()` drops key/token/auth fields. Every entry carries `job` / `jobTitle` / `jobKind`: the worker page calls `setJob()` for the whole run (`jobId` travels in the `RUN_JOB` / `RUN_DOWNLOAD` message), the service worker uses `log.job(item)` / `jobLog(item)`. The "Activity log" page (linked from Options) shows one collapsible block per summary / download via `groupJobs`; entries with no job go in an "Other activity" block. |
@@ -129,7 +131,7 @@ For a local file or a downloaded YouTube stream, `runLocalPipeline` runs the tra
 | `lib/ocr.js`, `lib/framekind.js` | Tesseract wrapper (returns word boxes) and the code/table/diagram/formula classifier (`classify`, `THRESHOLDS`). |
 | `lib/align.js`, `lib/chunk.js`, `lib/transcript.js`, `lib/codedetect.js` | Timestamp alignment, chunking, caption parsing, "is this a programming lecture". All pure. |
 | `lib/frames.js`, `lib/db.js`, `lib/lint.js`, `lib/source.js`, `lib/common.js` | Frame hashing/dup check, IndexedDB (results / frames / drafts), math lint, video source resolver, small utils. |
-| `lib/vendor/` | Vendored, do not edit: `transformers.min.js` (self-contained build; the `.web` build has bare imports and BREAKS), `ort/` (onnxruntime wasm), `tesseract/` (+ `eng.traineddata.gz`). ~78 MB. |
+| `lib/vendor/` | Vendored, do not edit: `tesseract/` (+ `eng.traineddata.gz`), KaTeX, paged.js. ~11 MB. |
 
 ## Data as files, notes as one Markdown document (setting `attachData`, default on)
 - Rules are chat text; data (transcript, on-screen text, frame descriptions, sources, web results) is a `.txt` attachment: `generate(..., { attachments:[{name,text}] })` (`lib/llm.js`). Gemini = inline text/plain part, Anthropic = `document` block (cached), Claude CLI = `document` block in stream-json, Gemini web = uploaded file, OpenAI-compatible / Codex CLI = one `<attachment>` block ahead of the prompt. A 400 with a file part retries inline. Builders: `writerFile`, `transcriptFile`, `describeFile`, `chunkFile`, `trimFile` (+ `attached:` flag on the matching prompt) in `lib/prompts.js`. The flow before the writer (digest, OCR, vision) is unchanged: only its transport moved.
@@ -195,13 +197,12 @@ Audio comes back as `{target:'offscreen', type:'AUDIO_CHUNK'|'AUDIO_PROGRESS'|'A
 
 ## Settings you will touch
 `engine` (local | gemini), model slots `cheap` / `strong` / `vision` / `stt` (each `{provider, model}`, empty cheap/vision = strong,
-empty stt = local Whisper), `sceneThreshold` (fraction of pixels, default 0.05, NOT ffmpeg's scale), `sampleSeconds`, `maxScenes`,
-`maxVision`, `ocrMinWords`, `chunkMinutes`, `shortVideoMinutes`, `asrModel` (tiny|base|small), `asrLanguage` (`en` | `hinglish` | `hi` | `auto` | code),
+empty stt = only the local transcribers; `sttPool` = more cloud services in order), `sceneThreshold` (fraction of pixels, default 0.05, NOT ffmpeg's scale), `sampleSeconds`, `maxScenes`,
+`maxVision`, `ocrMinWords`, `chunkMinutes`, `shortVideoMinutes`, `asrLanguage` (`en` | `hinglish` | `hi` | `auto` | code),
 `listenSpeed` (1-4), `downloadFirst` + `downloadMaxHours` (YouTube longer than this, default 3 h, is heard + scanned via the page player instead of downloaded; 0 = no limit), `maxFrames` (figures per hour), `detail`, `webSearch` (writer may search; `searchTool()` in `lib/llm.js` says which models search natively; for the rest `lib/websearch.js` searches DuckDuckGo + Wikipedia in the extension, once per video, cached in `draft.web`).
 
 ## Rules and gotchas
 - **No build step.** Extension pages use ES modules; `content.js` and `adapters/*` are classic scripts (IIFE, `window.__lhUtil`). Don't add imports there.
-- **English-only Whisper (`*.en`) throws if given `task`/`language`.** Always build options with `whisperOptions()`.
 - A new setting needs: default in `SETTING_DEFAULTS`, clamp in `normalizeSettings`, field in `options.html` + `options.js` (load + save).
 - Frames are stored in IndexedDB as `${key}/${filename}`; unused scene frames are deleted after the result is saved.
 - Windows + some files use **CRLF** (`background.js`, `lib/pipeline.js`, ...). Multi-line string replaces silently miss: prefer the Edit tool, or normalise first.
@@ -212,12 +213,12 @@ empty stt = local Whisper), `sceneThreshold` (fraction of pixels, default 0.05, 
 ## Testing
 `npm test` (= `node tests/run.mjs`): no dependencies, no browser. Copies `lib/` to a temp dir with `tests/stubs/` (in-memory db, fake AI)
 and runs `tests/cases/*.mjs`. Covers chunking, alignment, scenes, frame classifier, MP4 audio reader, live/cloud transcription, language options, and the
-pipeline end to end with a fake AI. **Not covered (needs Chrome, verify by hand):** Whisper/Tesseract running, canvas, WebCodecs decode,
+pipeline end to end with a fake AI. **Not covered (needs Chrome, verify by hand):** the local transcribers, Tesseract running, canvas, WebCodecs decode,
 the hidden YouTube player, the real provider APIs. When you change a pure module, add a case in `tests/cases/`.
 
 ## Known gaps / unverified in a real browser
 The YouTube helper window (frame grabs from a minimized window may come out blank; listening is expected to work), WebCodecs AAC decode path, Groq/OpenAI transcription request shape, classifier
-thresholds on real lectures, WebGPU Whisper (falls back to CPU wasm). OCR is English only (Devanagari slides are not read). By default (setting `downloadFirst`) the YouTube audio + video streams are downloaded first (`lib/download-pipeline.js`, URLs found by `lib/ytstreams.js` in the offscreen page: watch-page HTML first, then the app player endpoint; if YouTube only offers encrypted streams the reason is logged as an alert and the job listens instead) and processed at CPU speed; any download failure falls back to hearing them through the page player (`adapters/youtube.js`).
+thresholds on real lectures, Parakeet on a Mac (Core ML). OCR is English only (Devanagari slides are not read). By default (setting `downloadFirst`) the YouTube audio + video streams are downloaded first (`lib/download-pipeline.js`, URLs found by `lib/ytstreams.js` in the offscreen page: watch-page HTML first, then the app player endpoint; if YouTube only offers encrypted streams the reason is logged as an alert and the job listens instead) and processed at CPU speed; any download failure falls back to hearing them through the page player (`adapters/youtube.js`).
 
 ## Vision frame-file fallback
 `withFrameFiles` (local-pipeline.js) wraps SCREEN, DESCRIBE and the single-frame describe pass: if the whole vision pool fails, the batch is

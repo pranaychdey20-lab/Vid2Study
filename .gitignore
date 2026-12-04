@@ -14,6 +14,8 @@ bridge/profile-*/
 bridge/com.lecturehelper.bridge.json
 bridge/native-host.cmd
 bridge/native-host.sh
+bridge/whisper.json
+bridge/stt.json
 
 # 📦 Downloaded / generated, can be recreated
 node_modules/

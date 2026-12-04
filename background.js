@@ -6,10 +6,11 @@
  */
 import { cleanUrl, CONTENT_FILES, lectureLockName, PROCESSING_LOCK, combinedNotesTitle } from './lib/common.js';
 import { loadSettings, settingsProblem, DEFAULT_SITES, isBridge } from './lib/settings.js';
-import { getResult, hasResult, deleteLectureArtifacts, clearProcessingArtifacts } from './lib/db.js';
+import { getResult, hasResult, listResultKeys, deleteDraft, deleteProgress, deleteLectureArtifacts, clearProcessingArtifacts } from './lib/db.js';
 import { log, tapConsole, useLocalStore, appendLog, deleteLectureLogs, clearActivityLog, clip } from './lib/log.js';
 import { pagePlayerCaptions, json3ToLines } from './lib/ytcaptions.js';
 import { planCombined } from './lib/combined.js';
+import { isResumable, interrupt, requeue, STOPPED_BY_USER } from './lib/queue-recovery.js';
 
 tapConsole('service-worker');
 useLocalStore();
@@ -134,20 +135,22 @@ async function sendToOffscreen(msg) {
 let chain = Promise.resolve();
 const liveJobs = new Map();
 
+// The queue lives in storage.local, so unfinished jobs survive a browser restart and can be resumed.
 /** Read-modify-write the queue under a lock so concurrent messages cannot lose updates. */
 function mutate(fn) {
   const run = chain.then(async () => {
-    const { queue = { items: [], tabId: null } } = await chrome.storage.session.get('queue');
+    const { queue = { items: [], tabId: null } } = await chrome.storage.local.get('queue');
     const result = await fn(queue);
     if (queue.items.length > 300) queue.items = queue.items.slice(-300);
-    await chrome.storage.session.set({ queue });
+    await chrome.storage.local.set({ queue });
+    syncBadge(queue).catch(() => {});
     if (queue.tabId != null) chrome.tabs.sendMessage(queue.tabId, { type: 'QUEUE_CHANGED' }).catch(() => {});
     return result;
   });
   chain = run.catch(() => {});
   return run;
 }
-const getQueue = async () => (await chrome.storage.session.get('queue')).queue || { items: [], tabId: null };
+const getQueue = async () => (await chrome.storage.local.get('queue')).queue || { items: [], tabId: null };
 const isActive = (i) => i.status === 'queued' || i.status === 'running';
 
 /** Add items (skipping ones already queued/running), then start the queue. */
@@ -156,7 +159,7 @@ async function enqueue(items, tabId) {
     const added = [];
     q.tabId = tabId ?? q.tabId;
     for (const it of items) {
-      if (it.transcript) { chrome.storage.session.set({ [`tx_${it.url}`]: it.transcript }); delete it.transcript; }
+      if (it.transcript) { chrome.storage.local.set({ [`tx_${it.url}`]: it.transcript }); delete it.transcript; }
       if (q.items.some((x) => isActive(x) && x.url === it.url && x.kind === it.kind)) continue;
       q.items = q.items.filter((x) => isActive(x) || x.url !== it.url || x.kind !== it.kind);
       const item = { ...it, tabId, id: crypto.randomUUID(), status: 'queued' };
@@ -188,8 +191,9 @@ async function finish(where, status, message = '') {
   const item = await mutate((q) => {
     const it = q.items.find((i) => i.status === 'running' && (where.id ? i.id === where.id : i.url === where.url && i.kind === where.kind));
     if (!it) return null;
-    it.status = message === 'Cancelled.' ? 'cancelled' : status;
-    it.message = message;
+    const stopped = message === 'Cancelled.';
+    it.status = !stopped ? status : it.kind === 'summary' ? 'stopped' : 'cancelled';
+    it.message = stopped && it.kind === 'summary' ? STOPPED_BY_USER : message;
     return { ...it };
   });
   if (item) {
@@ -198,15 +202,15 @@ async function finish(where, status, message = '') {
     const what = `${item.kind === 'download' ? 'Download' : 'Summary'} "${item.title || item.url}"`;
     const jl = jobLog(item);
     if (status === 'done') jl.info('queue', `${what} finished in ${secs ?? '?'} s`, { status: 'done' });
-    else if (item.status === 'cancelled') jl.alert('queue', `${what} was cancelled`, { status: 'cancelled', after_s: secs });
+    else if (item.status === 'cancelled' || item.status === 'stopped') jl.alert('queue', `${what} was stopped`, { status: item.status, after_s: secs });
     else jl.error('queue', `${what} could not be completed: ${message}`, { status: 'failed', after_s: secs });
-    chrome.storage.session.remove(`tx_${item.url}`);
+    if (status === 'done') chrome.storage.local.remove(`tx_${item.url}`); // an unfinished job keeps its captions for Resume
     closeHelper(item.tabId).catch(() => {});
   }
   if (item?.kind === 'summary') {
     chrome.tabs.sendMessage(item.tabId, status === 'done'
       ? { type: 'SUMMARY_DONE', url: item.url, cacheKey: item.url, title: item.title, combined: !!item.batch }
-      : { type: 'SUMMARY_ERROR', url: item.url, message }).catch(() => {});
+      : { type: 'SUMMARY_ERROR', url: item.url, message: item.message, id: item.id, resumable: true }).catch(() => {});
   } else if (item) {
     chrome.tabs.sendMessage(item.tabId, { type: 'DOWNLOAD_STATUS', url: item.url, state: status === 'done' ? 'done' : 'error', message }).catch(() => {});
   }
@@ -220,13 +224,14 @@ async function finish(where, status, message = '') {
 // IndexedDB draft) while a pop-up window lets the user change the model, skip the stage, or cancel the job.
 const FIX_PAGE = 'modelfix.html';
 
-/** Toolbar badge: "!" while any job waits for a model decision. */
-async function syncBadge() {
-  const q = await getQueue();
-  const n = q.items.filter((i) => i.status === 'paused').length;
-  chrome.action.setBadgeText({ text: n ? '!' : '' }).catch(() => {});
-  if (n) chrome.action.setBadgeBackgroundColor({ color: '#d93025' }).catch(() => {});
-  chrome.action.setTitle({ title: n ? `Vid2Study: ${n} job${n > 1 ? 's' : ''} waiting for a model decision` : 'Lecture Notes Helper' }).catch(() => {});
+/** Toolbar badge: "!" while a job waits for a model decision, else the number of unfinished jobs that can be resumed. */
+async function syncBadge(queue) {
+  const items = (queue || await getQueue()).items;
+  const paused = items.filter((i) => i.status === 'paused').length;
+  const waiting = items.filter(isResumable).length;
+  chrome.action.setBadgeText({ text: paused ? '!' : waiting ? String(waiting) : '' }).catch(() => {});
+  if (waiting) chrome.action.setBadgeBackgroundColor({ color: paused ? '#d93025' : '#b26a00' }).catch(() => {});
+  chrome.action.setTitle({ title: waiting ? `Vid2Study: ${waiting} unfinished job${waiting > 1 ? 's' : ''} (click to resume)` : 'Lecture Notes Helper' }).catch(() => {});
 }
 
 /** Open the "model failed" window for a paused item, or bring the one that is already open to the front. */
@@ -274,44 +279,70 @@ async function pauseItem(url, info) {
   if (!q.items.some(isActive)) closeOffscreen();
 }
 
-/** Put a paused item back in the queue; it resumes from its saved draft with the (possibly changed) settings. */
-async function resumeItem(id, skip) {
+/** Put an unfinished item (paused, stopped, interrupted or failed) back in the queue; it resumes from its saved draft. */
+async function resumeItem(id, skip, tabId) {
   const item = await mutate((q) => {
-    const it = q.items.find((i) => i.id === id && i.status === 'paused');
+    const it = q.items.find((i) => i.id === id && isResumable(i));
     if (!it) return null;
-    it.status = 'queued';
-    it.resume = true;
-    it.regenerate = false; // never throw the saved progress away
-    if (skip) it.skip = [...new Set([...(it.skip || []), skip])];
-    delete it.pause;
-    delete it.message;
-    return { ...it };
+    if (tabId != null) { it.tabId = tabId; q.tabId = tabId; } // after a restart the old tab is gone
+    return { ...requeue(it, skip) };
   });
   if (!item) return { error: 'This job is no longer waiting.' };
-  jobLog(item).info('queue', skip ? `Resumed with "${skip}" skipped` : 'Resumed with the changed model');
+  jobLog(item).info('queue', skip ? `Resumed with "${skip}" skipped` : 'Resumed from the saved progress');
   await closeFixWindow(id);
-  await syncBadge();
   chrome.tabs.sendMessage(item.tabId, { type: 'SUMMARY_RESUMED', url: item.url }).catch(() => {});
   await pump();
   return { ok: true };
 }
 
+/** Stop waiting on a paused job; it stays listed and can be resumed. */
 async function cancelPaused(id) {
   const item = await mutate((q) => {
     const it = q.items.find((i) => i.id === id && i.status === 'paused');
     if (!it) return null;
-    it.status = 'cancelled';
-    it.message = 'Cancelled.';
+    it.status = 'stopped';
+    it.message = STOPPED_BY_USER;
     delete it.pause;
     return { ...it };
   });
   if (!item) return { error: 'This job is no longer waiting.' };
-  chrome.storage.session.remove(`tx_${item.url}`);
-  jobLog(item).alert('queue', `Summary "${item.title || item.url}" was cancelled while paused`, { status: 'cancelled' });
+  jobLog(item).alert('queue', `Summary "${item.title || item.url}" was stopped while paused`, { status: 'stopped' });
   await closeFixWindow(id);
-  await syncBadge();
-  chrome.tabs.sendMessage(item.tabId, { type: 'SUMMARY_ERROR', url: item.url, message: 'Cancelled.' }).catch(() => {});
+  chrome.tabs.sendMessage(item.tabId, { type: 'SUMMARY_ERROR', url: item.url, message: item.message, id, resumable: true }).catch(() => {});
   return { ok: true };
+}
+
+/** Take an unfinished job off the list and delete its saved progress (finished notes are never touched). */
+async function discardItem(id) {
+  const item = await mutate((q) => {
+    const it = q.items.find((i) => i.id === id && isResumable(i));
+    if (it) q.items = q.items.filter((i) => i !== it);
+    return it || null;
+  });
+  if (!item) return { error: 'This job is no longer waiting.' };
+  await chrome.storage.local.remove(`tx_${item.url}`);
+  await closeFixWindow(id);
+  if (item.batch) await deleteProgress(`${item.url}:part:`).catch(() => {}); // combined: every prepared and written batch
+  else if (!(await hasResult(item.url))) await deleteProgress(item.url).catch(() => {});
+  else await deleteDraft(item.url).catch(() => {});
+  jobLog(item).info('queue', `Unfinished "${item.title || item.url}" and its saved progress were deleted`);
+  return { ok: true };
+}
+
+/** Every combined note: its course and the videos in it (by URL; older ones only by title). Cached: results do not change often. */
+const combinedCache = new Map();
+async function combinedNotes() {
+  const keys = (await listResultKeys()).filter((k) => typeof k === 'string' && k.startsWith('combined:') && !k.includes(':part:'));
+  for (const k of combinedCache.keys()) if (!keys.includes(k)) combinedCache.delete(k);
+  for (const k of keys) {
+    if (combinedCache.has(k)) continue;
+    const r = await getResult(k).catch(() => null);
+    if (!r) continue;
+    const titles = new Set((r.frames || []).map((f) => f.sourceVideo).filter(Boolean));
+    for (const m of String(r.sourceRecord || '').matchAll(/^\d+:\d{2}(?::\d{2})?\u2013\d+:\d{2}(?::\d{2})? \u2014 (.+)$/gm)) titles.add(m[1].trim());
+    combinedCache.set(k, { course: r.course || '', urls: new Set(r.sourceUrls || []), titles });
+  }
+  return combinedCache;
 }
 
 /**
@@ -364,7 +395,7 @@ async function start(item) {
       if (mode === 'youtube') await setJobReferer('https://googlevideo.com/', 'https://www.youtube.com/', 'https://www.youtube.com');
       const txKey = `tx_${item.url}`;
       // captions travel with every mode: 'text' needs them, the others use them instead of speech recognition when present
-      const transcript = (await chrome.storage.session.get(txKey))[txKey];
+      const transcript = (await chrome.storage.local.get(txKey))[txKey];
       const batchSources = item.batch ? Object.fromEntries(await Promise.all(item.batch.flatMap(group => group.videos)
         .map(async video => [video.url, await findLocal(video.url).catch(() => ({ local: null }))]))) : undefined;
       const res = await sendToOffscreen({
@@ -385,10 +416,14 @@ async function start(item) {
   }
 }
 
-/** Cancel queued items and abort the running one. */
+/** Stop queued items and abort the running one. Summaries stay listed as resumable. */
 async function cancelQueue() {
   const hadRunning = await mutate((q) => {
-    for (const i of q.items) if (i.status === 'queued') { i.status = 'cancelled'; i.message = 'Cancelled.'; }
+    for (const i of q.items) {
+      if (i.status !== 'queued') continue;
+      i.status = i.kind === 'summary' ? 'stopped' : 'cancelled';
+      i.message = i.kind === 'summary' ? STOPPED_BY_USER : 'Cancelled.';
+    }
     return q.items.some((i) => i.status === 'running');
   });
   if (!hadRunning) return;
@@ -402,18 +437,21 @@ async function cancelQueue() {
   }
 }
 
-/** Running items older than 20 s whose worker page is idle were lost (browser restart, crash). */
+/** Running items older than 20 s whose worker page is idle were lost (crash). */
 async function recoverStale() {
   const q = await getQueue();
-  const stale = q.items.filter((i) => i.status === 'running' && Date.now() - (i.startedAt || 0) > 20000);
-  if (stale.length) {
+  const old = (i) => i.status === 'running' && Date.now() - (i.startedAt || 0) > 20000;
+  if (q.items.some(old)) {
     const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
     const res = contexts.length ? await sendToOffscreen({ type: 'STATUS' }).catch(() => null) : null;
-    if (!res || res.idle) for (const i of stale) await finish({ id: i.id }, 'error', 'Interrupted. Try again.');
+    if (!res || res.idle) await mutate((now) => { interrupt(now.items, old); });
   }
   await pump();
 }
-chrome.runtime.onStartup.addListener(() => recoverStale().catch(() => {}));
+// a new browser session (or a reloaded extension) has no worker: what was queued or running waits for the student to press Resume
+const afterRestart = () => mutate((q) => { interrupt(q.items); }).catch((e) => log.error('queue', `Could not restore the job list: ${e.message}`));
+chrome.runtime.onStartup.addListener(afterRestart);
+chrome.runtime.onInstalled.addListener(afterRestart);
 
 // ---------- Local copies of downloaded lectures ----------
 /** Look up a file this extension saved earlier. Returns {local} or {local:null, skipReason}. */
@@ -429,19 +467,24 @@ async function findLocal(url) {
   return { local: { path: d.filename, size: rec.size } };
 }
 
-/** Per-lecture state for the drawer: file on disk? summary cached? queue item? */
-async function getStates(urls) {
+/** Per-lecture state for the drawer: file on disk? notes made (own or in combined notes)? unfinished? queue item? */
+async function getStates(urls, titles = [], course = '') {
   const { downloads = {} } = await chrome.storage.local.get('downloads');
   const q = await getQueue();
+  const combined = [...(await combinedNotes()).values()];
   const states = {};
-  for (const url of urls) {
+  for (const [i, url] of urls.entries()) {
     let saved = false;
     if (downloads[url]) {
       const [d] = await chrome.downloads.search({ id: downloads[url].downloadId });
       saved = !!(d && d.exists && d.state === 'complete');
     }
     const items = q.items.filter((i) => i.url === url);
-    states[url] = { saved, summary: await hasResult(url), item: items[items.length - 1] || null };
+    const summary = await hasResult(url);
+    const inCombined = combined.some((c) => c.urls.has(url) || (!c.urls.size && course && c.course === course && titles[i] && c.titles.has(titles[i])));
+    const unfinishedBatch = q.items.some((it) => it.batch && isResumable(it) && it.batch.some((g) => g.videos.some((v) => v.url === url)));
+    states[url] = { saved, summary, notes: summary ? 'own' : inCombined ? 'combined' : null,
+      unfinished: isResumable(items[items.length - 1]) ? 'own' : unfinishedBatch ? 'combined' : null, item: items[items.length - 1] || null };
   }
   return states;
 }
@@ -564,13 +607,14 @@ async function handle(msg, sender) {
     case 'CLEAR_PROCESSING_FILES': {
       if (sender.url !== chrome.runtime.getURL('library.html')) return { error: 'Open Saved notes to manage processing files.' };
       const busy = { error: 'Finish or cancel active and paused jobs before clearing processing files.' };
-      return mutate(({ items }) => {
-        if (items.some(item => isActive(item) || item.status === 'paused')) return busy;
+      return mutate((q) => {
+        if (q.items.some(item => isActive(item) || item.status === 'paused')) return busy;
         return navigator.locks.request(PROCESSING_LOCK, { ifAvailable: true }, async lock => {
           if (!lock) return busy;
           await clearProcessingArtifacts(msg.includeFigures === true);
-          const transcriptKeys = Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith('tx_'));
-          if (transcriptKeys.length) await chrome.storage.session.remove(transcriptKeys);
+          q.items = q.items.filter(item => !isResumable(item)); // their saved progress has just been cleared
+          const transcriptKeys = Object.keys(await chrome.storage.local.get(null)).filter(key => key.startsWith('tx_'));
+          if (transcriptKeys.length) await chrome.storage.local.remove(transcriptKeys);
           await clearActivityLog();
           return { ok: true };
         });
@@ -587,7 +631,7 @@ async function handle(msg, sender) {
         return navigator.locks.request(lectureLockName(key), { ifAvailable: true }, async lock => {
           if (!lock) return busy;
           await deleteLectureArtifacts(key, kind);
-          if (kind === 'transcript') await chrome.storage.session.remove(`tx_${key}`);
+          if (kind === 'transcript') await chrome.storage.local.remove(`tx_${key}`);
           if (kind === 'logs') await deleteLectureLogs(key, jobs.map(item => item.id));
           return { ok: true };
         });
@@ -620,7 +664,8 @@ async function handle(msg, sender) {
       const q = await getQueue();
       const run = q.items.find((i) => i.status === 'running' && i.kind === 'summary');
       const paused = q.items.filter((i) => i.status === 'paused').map((i) => ({ id: i.id, url: i.url, title: i.title, info: i.pause }));
-      return { videos, job: run ? { url: run.url, title: run.title } : null, paused };
+      const resumable = q.items.filter((i) => isResumable(i) && i.status !== 'paused').map((i) => ({ id: i.id, url: i.url }));
+      return { videos, job: run ? { url: run.url, title: run.title } : null, paused, resumable };
     }
     case 'HAS_CACHE': {
       const r = await getResult(msg.url);
@@ -668,8 +713,8 @@ async function handle(msg, sender) {
     }
     case 'GET_STATES': {
       await recoverStale();
-      const items = (await getQueue()).items.filter(item => item.tabId === tabId);
-      return { states: await getStates(msg.urls), combined: items.findLast(item => item.batch
+      const items = (await getQueue()).items.filter(item => item.tabId === tabId || isResumable(item)); // unfinished jobs show in any tab
+      return { states: await getStates(msg.urls, msg.titles || [], String(msg.course || '')), combined: items.findLast(item => item.batch
         && item.courseId === String(msg.courseId || '')) || null,
         liveJobs: items.filter(item => item.status === 'running').flatMap(item => liveJobs.get(item.id) || []) };
     }
@@ -753,6 +798,16 @@ async function handle(msg, sender) {
     }
     case 'RESUME_JOB':
       return resumeItem(msg.id, msg.skip || '');
+    case 'RESUME_ITEM': // from the lectures list or the video card: follow the job in that tab
+      return resumeItem(msg.id, '', tabId);
+    case 'GET_RESUMABLE':
+      await recoverStale();
+      // unfinished notes, plus the summaries running or waiting now (with their latest progress line)
+      return { items: (await getQueue()).items.filter((i) => isResumable(i) || (i.kind === 'summary' && isActive(i))).map((i) => ({
+        id: i.id, url: i.url, title: i.title, course: i.course, combined: !!i.batch, status: i.status, message: i.message,
+        live: i.status === 'running' ? liveJobs.get(i.id)?.progress?.text || 'Working…' : '' })) };
+    case 'DISCARD_ITEM':
+      return discardItem(msg.id);
     case 'CANCEL_PAUSED':
       return cancelPaused(msg.id);
     case 'OPEN_MODEL_FIX': {

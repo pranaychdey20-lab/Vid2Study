@@ -34,6 +34,8 @@
   let pendingCombinedNotes = null;
   /** cache key -> { id, info } of a summary that is paused because an AI model failed (see SUMMARY_PAUSED) */
   const pausedBy = new Map();
+  /** cache key -> queue id of unfinished notes that can be resumed from their saved progress */
+  const resumeBy = new Map();
   let capturing = false;
   const cached = new Map(); // cache key -> {cached, title}
   const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ error: e.message }));
@@ -140,7 +142,7 @@
     capBtn.hidden = !s.tracks?.length;
     fileBtn.hidden = !stream;
     const paused = pausedBy.get(key);
-    aiBtn.textContent = paused ? 'Fix model & resume' : c?.cached ? 'View' : 'Summarize';
+    aiBtn.textContent = paused ? 'Fix model & resume' : c?.cached ? 'View' : resumeBy.has(key) && !busy ? 'Resume notes' : 'Summarize';
     if (paused) { // an AI model failed in one step: the job waits for the user (a window to change the model is open)
       errEl.hidden = false;
       errEl.textContent = `Paused: ${paused.info.label}. The ${paused.info.slotLabel} (${paused.info.model || 'none'}) did not work: ${paused.info.reason}`;
@@ -286,7 +288,7 @@
     refreshTimer = setTimeout(async () => {
       if (drawer.hidden || !course) return;
       const currentCourse = course;
-      const r = await send({ type: 'GET_STATES', courseId: course.id, urls: course.lectures.map((l) => l.url) });
+      const r = await send({ type: 'GET_STATES', courseId: course.id, course: course.name, urls: course.lectures.map((l) => l.url), titles: course.lectures.map((l) => l.title) });
       if (r?.states && course === currentCourse) {
         states = r.states;
         combined = r.combined;
@@ -322,13 +324,25 @@
     } else if (it?.status === 'error') {
       info.tags.push({ t: 'ERROR', bad: true });
       info.err = it.message;
+    } else if (it?.status === 'stopped') {
+      info.tags.push({ t: 'STOPPED: CAN RESUME', bad: true });
+      info.err = it.message;
     } else if (it?.status === 'cancelled') info.tags.push({ t: 'CANCELLED' });
     if (!info.active) {
+      // green: notes were made (removed when they are deleted); red: unfinished (removed by Resume or Discard)
+      if (st.notes) info.tags.push({ t: st.notes === 'combined' ? 'IN COMBINED NOTES \u2713' : 'NOTES MADE \u2713', good: true });
+      if (st.unfinished === 'combined' && it?.status !== 'queued') info.tags.push({ t: 'UNFINISHED: COMBINED NOTES', bad: true });
       if (st.saved) info.tags.push({ t: 'SAVED' });
-      if (st.summary) info.tags.push({ t: 'SUMMARY READY' });
-      if (!st.saved && !st.summary && !it) info.tags.push({ t: 'NOT SAVED' });
+      if (!st.saved && !st.notes && !st.unfinished && !it) info.tags.push({ t: 'NOT SAVED' });
     }
     return info;
+  }
+
+  /** A module heading's summary: green = how many of its videos have notes, red = how many are unfinished. */
+  function moduleTags(lectures) {
+    const done = lectures.filter((l) => states[l.url]?.notes).length;
+    const open = lectures.filter((l) => { const st = states[l.url] || {}; return st.unfinished || ['stopped', 'error', 'paused'].includes(st.item?.status); }).length;
+    return (done ? `<span class="tag good" title="Videos with notes">\u2713 ${done}/${lectures.length}</span>` : '') + (open ? `<span class="tag bad" title="Unfinished: resume or discard them">\u2715 ${open}</span>` : '');
   }
 
   function drawRows() {
@@ -346,7 +360,8 @@
       html += `<div class="row combined-row${active ? ' active' : ''}"><b>Combined notes</b><div class="rline" role="status">${esc(status)}</div>
         ${active ? stepBar(progress?.percent) + logLine(combined.url) : ''}
         ${combined.status === 'done' ? '<button class="btn" data-a="combinedView">Open combined notes</button>' : ''}
-        ${combined.status === 'paused' ? '<button class="btn" data-a="combinedFix">Resume combined notes</button>' : ''}</div>`;
+        ${combined.status === 'paused' ? '<button class="btn" data-a="combinedFix">Change model</button>' : ''}
+        ${['paused', 'stopped', 'error'].includes(combined.status) ? '<button class="btn primary" data-a="combinedResume">Resume combined notes</button>' : ''}</div>`;
     }
     let lastMod = null, lastChap = null;
     course.lectures.forEach((l, i) => {
@@ -354,7 +369,7 @@
         // one click selects the whole week / module for bulk notes
         const all = course.lectures.filter((x) => x.module === l.module);
         const on = all.length && all.every((x) => checked.has(x.url));
-        html += `<h3 class="mod"><label style="cursor:pointer;display:flex;gap:6px;align-items:center"><input type="checkbox" data-a="modchk" data-i="${i}" ${on ? 'checked' : ''} aria-label="Select this whole section">${esc(l.module)} <span class="lbl" style="font-weight:normal">(${all.length})</span></label></h3>`;
+        html += `<h3 class="mod"><label style="cursor:pointer;display:flex;gap:6px;align-items:center"><input type="checkbox" data-a="modchk" data-i="${i}" ${on ? 'checked' : ''} aria-label="Select this whole section">${esc(l.module)} <span class="lbl" style="font-weight:normal">(${all.length})</span>${moduleTags(all)}</label></h3>`;
         lastMod = l.module; lastChap = null;
       }
       if (l.chapter && l.chapter !== lastChap) { html += `<h4 class="chap">${esc(l.chapter)}</h4>`; lastChap = l.chapter; }
@@ -364,12 +379,12 @@
       html += `<div class="row${f.active ? ' active' : ''}" data-i="${i}">
         <input type="checkbox" data-a="chk" ${checked.has(l.url) ? 'checked' : ''} aria-label="Select">
         <div class="rtitle">${esc(l.title)}<span class="rdur">${esc(l.duration)}</span></div>
-        <div class="rstat">${f.tags.map((t) => `<span class="tag${t.on ? ' on' : ''}${t.bad ? ' bad' : ''}">${esc(t.t)}</span>`).join('')}</div>
+        <div class="rstat">${f.tags.map((t) => `<span class="tag${t.on ? ' on' : ''}${t.bad ? ' bad' : ''}${t.good ? ' good' : ''}">${esc(t.t)}</span>`).join('')}</div>
         ${f.active ? stepBar(f.percent) + `<div class="rline">${esc(f.line)}</div>` + logLine(l.url) : ''}
         ${f.err ? `<div class="rerr err">${esc(f.err)}</div>` : ''}
         <div class="rbtns">
           <button class="btn" data-a="rdl" ${busy ? 'disabled' : ''}>${st.item?.status === 'error' && st.item.kind === 'download' ? 'Retry' : 'Download'}</button>
-          <button class="btn" data-a="rsum" ${busy ? 'disabled' : ''}>${st.item?.status === 'paused' ? 'Fix model' : st.item?.status === 'error' && st.item.kind === 'summary' ? 'Retry' : 'Summarize'}</button>
+          <button class="btn" data-a="rsum" ${busy ? 'disabled' : ''}>${st.item?.status === 'paused' ? 'Fix model' : st.item?.kind === 'summary' && ['stopped', 'error'].includes(st.item.status) ? 'Resume' : 'Summarize'}</button>
           ${st.summary ? '<button class="btn" data-a="rview">View</button>' : ''}
         </div>
       </div>`;
@@ -450,6 +465,7 @@
     else if (a === 'combine') await combineSelected();
     else if (a === 'combinedView' && combined) openPanel(combined.url, combined.title, true);
     else if (a === 'combinedFix' && combined) send({ type: 'OPEN_MODEL_FIX', id: combined.id });
+    else if (a === 'combinedResume' && combined) { const r = await send({ type: 'RESUME_ITEM', id: combined.id }); drawerError = r?.error || ''; refreshStates(); }
     else if (a === 'qcancel') { await send({ type: 'CANCEL' }); refreshStates(); }
     else if (a === 'fromfile') send({ type: 'OPEN_LOCAL' });
     else if (a === 'rdl') { const l = rowL(); if (l) enqueue('download', [l]); }
@@ -457,6 +473,7 @@
       const l = rowL();
       const it = l && states[l.url]?.item;
       if (it?.status === 'paused') send({ type: 'OPEN_MODEL_FIX', id: it.id }); // a model failed: change it in the pop-up window
+      else if (it?.kind === 'summary' && ['stopped', 'error'].includes(it.status)) { await send({ type: 'RESUME_ITEM', id: it.id }); refreshStates(); }
       else if (l) enqueue('summary', [l]);
     }
     else if (a === 'rview') {
@@ -474,6 +491,7 @@
     else if (a === 'ai' && s) {
       if (pausedBy.has(keyOf(s))) { const r = await send({ type: 'OPEN_MODEL_FIX', id: pausedBy.get(keyOf(s)).id }); if (r?.error) { pausedBy.delete(keyOf(s)); showError(r.error); render(); } }
       else if (cached.get(keyOf(s))?.cached) openPanel(keyOf(s), cached.get(keyOf(s)).title);
+      else if (resumeBy.has(keyOf(s))) { const r = await send({ type: 'RESUME_ITEM', id: resumeBy.get(keyOf(s)) }); resumeBy.delete(keyOf(s)); if (r?.error) showError(r.error); render(); }
       else startSummary(s.kind === 'youtube' ? 'youtube' : 'video', false);
     }
     else if (a === 'captions' && s) startSummary('text', !!cached.get(keyOf(s))?.cached);
@@ -542,6 +560,7 @@
         render();
         break;
       case 'SUMMARY_RESUMED':
+        resumeBy.delete(msg.url);
         live.delete(msg.url);
         latestLog.delete(msg.url);
         pausedBy.delete(msg.url);
@@ -582,6 +601,8 @@
       case 'SUMMARY_ERROR':
         runningKey = null;
         pausedBy.delete(msg.url);
+        if (msg.resumable) resumeBy.set(msg.url, msg.id);
+        if (!drawer.hidden) refreshStates();
         if (current() && msg.url === keyOf(current())) expanded = true; // a failure must be seen, not hidden behind the minimised pill
         render();
         if (current() && msg.url === keyOf(current())) showError(msg.message);
@@ -645,7 +666,8 @@
     const st = await send({ type: 'GET_STATE' });
     if (st?.job?.url) runningKey = st.job.url;
     for (const p of st?.paused || []) if (p.info) pausedBy.set(p.url, { id: p.id, info: p.info }); // a page reload must not hide a paused job
-    if (st?.paused?.length) render();
+    for (const r of st?.resumable || []) resumeBy.set(r.url, r.id); // unfinished notes from earlier, even before a restart
+    if (st?.paused?.length || resumeBy.size) render();
     (st?.videos || []).forEach(addNetworkVideo);
     scanAll();
   })();

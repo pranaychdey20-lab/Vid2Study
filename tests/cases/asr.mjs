@@ -9,16 +9,9 @@ assert.equal(makeTimeMap([])(7),7);
 console.log('time map ok');
 
 // ---- spoken language: the English-only model must never get `task` / `language` (it throws)
-const { whisperOptions, asrLang, asrRepo } = await import('./lib/asr.js');
+const { asrLang } = await import('./lib/asr.js');
 {
-  const en = whisperOptions('en'); assert.ok(!('task' in en) && !('language' in en), 'English-only model options');
-  const hi = whisperOptions('hinglish'); assert.equal(hi.task, 'transcribe'); assert.equal(hi.language, 'hi');
-  const au = whisperOptions('auto'); assert.equal(au.task, 'transcribe'); assert.ok(!('language' in au));
-  assert.equal(whisperOptions('ES').language, 'es');
   assert.equal(asrLang('Hinglish'), 'hi'); assert.equal(asrLang(''), 'en'); assert.equal(asrLang(undefined), 'en');
-  assert.equal(asrRepo('base', 'en'), 'onnx-community/whisper-base.en');
-  assert.equal(asrRepo('small', 'hinglish'), 'onnx-community/whisper-small');
-  assert.equal(asrRepo('base', 'auto'), 'onnx-community/whisper-base');
   const { writePrompt, chunkPrompt } = await import('./lib/prompts.js');
   const wp = writePrompt({ kind: 'speech', body: 'x', title: 't', course: 'c', detail: 'standard', full: true, part: 1, parts: 1, frameBudget: 1, visualBudget: 0, code: { likely: false, language: '' }, frameIds: '' });
   assert.match(wp, /clear, natural English ONLY/); assert.match(wp, /Hinglish/);

@@ -143,7 +143,14 @@
     <select id="sttProv"></select>
     <label for="sttModelPick">Model</label>
     <select id="sttModelPick"></select>
-    <div class="hint">Used only when a video has no captions. Default: Whisper runs on this computer (free, private, but slow: hours for a very long video). Choose a provider with a Whisper endpoint (Groq, OpenAI, or any OpenAI-compatible service) and the audio is sent there in 10-minute pieces instead: a 12-hour lecture takes minutes and costs well under a dollar on Groq. <b>This is the only setting that sends audio off this computer.</b> Works for files and for YouTube videos heard from the tab.</div>
+    <div class="hint">Used only when a video has no captions. The audio goes to this speech service (Groq, OpenAI, or any OpenAI-compatible service with a Whisper endpoint) in 10-minute pieces: a 12-hour lecture takes minutes. <b>Only the speech services send audio off this computer.</b> Choose "None" to use only the local transcribers below.</div>
+    <h3 style="margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.1em">Fallbacks, in order</h3>
+    <div id="sttPool"></div>
+    <div class="row" style="margin-top:6px"><button type="button" id="addStt">Add a fallback speech service</button></div>
+    <div class="hint">When the service above hits its limit or fails, the next one here takes over from the same minute, then the next. Add the same service again with another account's key (add it as another provider above) to multiply the free limit. After all of them: the local transcribers below, in this order. The job pauses and asks only when everything has failed.</div>
+    <h3 style="margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.1em">Local transcribers (optional, free, private)</h3>
+    <div id="localStt"><div class="hint">Checking...</div></div>
+    <div class="hint">They run on this computer through the local helper (bridge). Install shows the download size first, then asks where to put it (any drive).</div>
   </section>
 
   <section>
@@ -165,19 +172,12 @@
     <input id="trimTokens" type="number" min="0" max="1000000" step="5000">
     <div class="hint">Fillers, stutters and repeated lines are always removed by code (no AI, nothing of meaning lost). Only a transcript still longer than this (40000 ≈ 3 hours of speech) is also tightened by the Cheap AI, which may drop only repetition and rambling.</div>
     <label class="check"><input id="debugDump" type="checkbox"> Save a debug dump with every result (temporary, for testing)</label>
-    <label for="asrModel">Speech-to-text model (used when there are no captions)</label>
-    <select id="asrModel">
-      <option value="tiny">Tiny (fastest, least accurate)</option>
-      <option value="base">Base (balanced)</option>
-      <option value="small">Small (slowest, most accurate)</option>
-    </select>
     <label for="asrLanguage">Spoken language (en, hi, es, ...)</label>
     <input id="asrLanguage" type="text" maxlength="12">
-    <div class="hint">Use <b>en</b> for English lectures (fastest, most accurate). Use <b>hinglish</b> when the teacher mixes Hindi and English: the Hindi parts are transcribed and the notes are always written in English. Other options: a language code such as <b>hi</b> or <b>es</b>, or <b>auto</b> to detect it. Anything other than <b>en</b> uses the larger multilingual speech model: pick <b>Small</b> above for Hindi, because Tiny and Base are weak at it. A cloud speech-to-text provider (Groq) is far better at Hindi than any local model.</div>
+    <div class="hint">Use <b>en</b> for English lectures (fastest, most accurate). Use <b>hinglish</b> when the teacher mixes Hindi and English: the Hindi parts are transcribed and the notes are always written in English. Other options: a language code such as <b>hi</b> or <b>es</b>, or <b>auto</b> to detect it. English-only transcribers (such as Parakeet) are skipped for other languages.</div>
     <label for="listenSpeed">YouTube without captions: listen at (x speed)</label>
     <input id="listenSpeed" type="number" min="1" max="4" step="0.5">
     <div class="hint">With no captions the extension plays the video on the YouTube tab, muted, at this speed and transcribes what it hears. 2x halves the wait; use 1 if the transcript is poor. Keep the tab open and leave the player alone until it finishes.</div>
-    <div class="hint">The speech model (40-250 MB) is downloaded once and kept by the browser. Audio never leaves this computer.</div>
   </section>
   </div>
 

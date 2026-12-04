@@ -6,7 +6,7 @@ globalThis.fetch = async () => { throw new Error('offline'); };
 const { planCombined, stitchCombined, runCombined } = await import('./lib/combined.js');
 const { combinedNotesTitle, savedNotesTitle } = await import('./lib/common.js');
 const { runLocalPipeline, formatReferences } = await import('./lib/local-pipeline.js');
-const { getFrame, getResult, getDraft, putDraft, putFrame } = await import('./lib/db.js');
+const { getFrame, getResult, putResult, getDraft, putDraft, putFrame } = await import('./lib/db.js');
 const { normalizeSettings } = await import('./lib/settings.js');
 const { calls, failures } = await import('./lib/llm.js');
 const lecture = (n, duration, chapter = '', module = 'Module 1') => ({ url: `https://video.example/${n}.mp4`, title: `Video ${n}`, duration, chapter, module });
@@ -73,7 +73,7 @@ const run = async options => {
   };
   await putFrame(`${options.key}/slide.png`, new Blob([options.title]));
   extracted++;
-  await putDraft({ key: options.key, ...evidence });
+  await putDraft({ key: options.key, ...evidence, transcriptOk: true }); // as the real pipeline marks a checked transcript
   reading--;
   completionOrder.push(options.title);
   if (options.title === 'Video 2') finishFirst();
@@ -108,6 +108,23 @@ try {
   assert.equal(await (await getFrame(`${job.url}/${secondFrame.filename}`)).text(), 'Video 2');
   assert.equal(await getDraft('combined:test:part:0:source:0'), undefined);
 } finally { failures.splice(0); }
+
+// resume checks the saved work: a written batch whose transcript stops early is prepared and written again, once
+{
+  const key = 'combined:recheck:part:0';
+  const short = note(key, 'Stale notes');
+  await putResult({ ...short, batchVideos: [{ title: 'Video 1', start: 0, end: 1200 }], sourceRecord: ['TRANSCRIPT', '[00:05] only the first words were heard', '', 'FRAME OCR', ''].join(String.fromCharCode(10)) });
+  const seen = [];
+  const redo = async options => {
+    seen.push(options.key);
+    if (!options.evidenceOnly) throw new Error('writing again');
+    await putDraft({ key: options.key, segments: [{ start: 0, end: 1200, text: 'the whole lecture' }], scan: { frames: [], duration: 1200 }, transcriptOk: true });
+    return { evidence: { segments: [{ start: 0, end: 1200, text: 'the whole lecture' }], scan: { frames: [], duration: 1200 } } };
+  };
+  await assert.rejects(runCombined({ ...job, url: 'combined:recheck', batch: planCombined([lecture(1, '20:00', 'Spatial')]) }, { ...opts, run: redo }), /writing again/);
+  assert.equal(await getResult(key), undefined, 'the notes written from the cut-off transcript are dropped');
+  assert.deepEqual(seen, ['combined:recheck:part:0:source:0', 'combined:recheck:part:0']);
+}
 
 const checkedJob = { ...job, url: 'combined:boundary-check', settings: { ...settings, researchReferences: true }, batch: [job.batch[0]] };
 const runWithChecklist = async options => options.evidenceOnly ? {

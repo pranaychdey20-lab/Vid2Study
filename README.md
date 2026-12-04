@@ -53,7 +53,7 @@ The browser handles slide scanning, OCR, and local transcription. The models you
 
 ```mermaid
 flowchart LR
-    V([🎬 Video / YouTube / file]) --> T["🗣 Transcript<br/>captions · Whisper in the browser · cloud STT"]
+    V([🎬 Video / YouTube / file]) --> T["🗣 Transcript<br/>captions · cloud STT · local Parakeet / Whisper"]
     V --> S["🔎 Slide scan + OCR<br/>coarse + refine · camera-box mask · no AI"]
     S --> CS["🧹 Code screening<br/>merge repeats · skip text-only slides · cap per hour"]
     T --> TA["📝 Transcript AI<br/>brief · timeline · video type · sources"]
@@ -74,7 +74,7 @@ flowchart LR
 
 <br>
 
-1. **Transcript.** Page captions or a `.vtt`/`.srt` when they exist. Otherwise the audio is transcribed: **Whisper in the browser** (free, private, slow on very long audio) or an optional **cloud speech-to-text** model (Groq, OpenAI or any OpenAI-compatible `/audio/transcriptions`). Large MP4/M4A/WAV files are read piece by piece with flat memory, so a 12-hour file is fine. YouTube captions come from the page's own player, then `yt-dlp` in the bridge, then audio download.
+1. **Transcript.** Page captions or a `.vtt`/`.srt` when they exist. Otherwise the audio is transcribed by a **chain**: each cloud speech service in order (Groq, OpenAI or any OpenAI-compatible `/audio/transcriptions`; several Groq accounts multiply the free limit), then the installed **local transcribers** (Parakeet, then the Rishi transcriber; free, private). A failure hands over from the same minute. Large MP4/M4A/WAV files are read piece by piece with flat memory, so a 12-hour file is fine. YouTube captions come from the page's own player, then `yt-dlp` in the bridge, then audio download.
 2. **Trim, losslessly.** Fillers, stutters, sound tags and recognition loops are removed by code; timestamps stay. A transcript still longer than ~3 hours is also tightened by the Cheap AI, which may only drop repetition.
 3. **Slide scan.** The extension samples the video and saves a sharp capture per detected scene change. The detector checks for concentrated changes, such as a replaced equation or diagram panel on an otherwise unchanged slide. A motion mask helps ignore the presenter's camera box. The sampling interval still affects whether a briefly shown slide is captured.
 4. **OCR and a no-AI classifier.** Tesseract reads each frame; edge and layout analysis flags code, tables, diagrams and formulas.
@@ -99,7 +99,7 @@ Slots can use **any provider and model**. Empty slots fall back sensibly, so you
 | 👁 **Vision AI** | Screens and describes frames (many images per call) | Gemini Flash-Lite (takes thousands of images) | the Cheap AI |
 | 📝 **Transcript AI** | Brief, timeline, video type and sources from the transcript + 6 frames | a cheap long-context model | the Cheap AI |
 | 🎯 **Practice Paper AI** | Writes lecture-grounded questions and worked answers | a model that accepts the transcript and slide images | the Strong AI |
-| 🎙 **Speech-to-text** | Transcribes audio when there are no captions | Groq `whisper-large-v3-turbo` | Whisper on your computer |
+| 🎙 **Speech-to-text** | Transcribes audio when there are no captions | Groq `whisper-large-v3-turbo` (+ fallback keys) | Local Parakeet / Rishi transcriber |
 
 The **Cheap AI is a pool**: if one model fails (rate limit, quota, outage) the next one answers, in the order you list them. The **Strong AI** is a pool of two. A model that answers 401/403/404 is skipped for the rest of the run, and the job only pauses when every model in a pool has failed.
 
@@ -134,6 +134,29 @@ The writer adds an **Explanation** box immediately after an item the lecture lea
 5. *(Optional)* In the extension's **Details**, turn on **Allow access to file URLs** so saved lectures are reused instead of fetched again.
 
 > 💡 **Cheapest good start:** Strong = a strong writer, everything else on one Gemini Flash-Lite key. Leave Cheap/Vision/Transcript empty and they all follow the Cheap AI.
+
+<details>
+<summary><b>🎙 Speech-to-text: cloud services, fallbacks and free local transcribers</b></summary>
+
+**Order.** Options → Speech-to-text: the chosen service first, then **Fallbacks, in order** (add Groq again with another account's key as another provider to multiply the free limit), then the installed local transcribers. A rate limit or failure hands over at once, from the same minute (every 5 minutes of transcript is saved). The job pauses and asks only when all of them failed. Choose **None** to use only the local transcribers.
+
+**Local transcribers** (optional, need the local bridge below). **Install** first shows the download and disk size, then opens your system's folder dialog so you choose where it goes (any drive); the button then shows **Installed ✓**.
+
+| Transcriber | Languages | Download / disk | Speed and accuracy (4.4-min Indian-accented lecture clip) |
+|---|---|---|---|
+| **Parakeet** TDT 0.6B v2 (ONNX Runtime: DirectML on any Windows graphics card, Core ML on a Mac) | English only | about 2.6 / 2.8 GB | **55–68x real time, 2.0% word errors** on an RTX 5060; 5x on Intel UHD graphics |
+| **Rishi transcriber** (whisper.cpp + Whisper Large v3 Turbo; CUDA on NVIDIA, Metal on a Mac with Homebrew's `whisper-cpp`) | all, including Hindi / Hinglish | about 1.0 / 1.3 GB with an NVIDIA card, 0.6 GB without | about 20x real time, 2.8% word errors |
+
+Hindi / Hinglish lectures skip Parakeet. An installed Rishi app is detected. The old Whisper in the browser was removed: on the same clip it was slower (8x with the GPU, 2.5x without) and less accurate (6–7% errors).
+
+</details>
+
+<details>
+<summary><b>⏯ Stopped, interrupted or rate-limited? Resume it</b></summary>
+
+Unfinished notes stay listed, also after closing the browser: **Saved notes → Unfinished notes** tab (Resume, Change model, Delete unfinished work), the toolbar pop-up, the lectures list and the video card. In the lectures list a **green tag** marks videos with notes (their own or inside combined notes; the module heading counts them) and a **red tag** marks unfinished ones; deleting the notes or the unfinished work removes the tag. The transcript and the finished steps are kept; a slide scan that was cut off starts again. **On resume the saved work is checked**: a transcript that is missing, stops early, has long holes or very few words is done again (and a combined batch written from it is rewritten) before the Strong AI sees it. A fresh transcript that looks wrong pauses the job; if a second try hears the same, it is accepted. A rate limit asking for more than 90 seconds pauses the job at once, so you can choose another model or continue later.
+
+</details>
 
 <details>
 <summary><b>🔌 Use your subscriptions instead of API keys: the local bridge (optional)</b></summary>
@@ -232,7 +255,7 @@ No dependencies, no browser:
 npm test
 ```
 
-It runs the pure logic (chunking, alignment, scene detection, the frame classifier, the dedup rules, the screening review, figure placement, quotes and references, model pools, the MP4 audio reader, cloud transcription) and the **whole pipeline end to end with a fake AI**. What it can't cover (Whisper, Tesseract, canvas, WebCodecs, the real provider APIs) is listed in [`CLAUDE.md`](CLAUDE.md), which is also the contributor guide.
+It runs the pure logic (chunking, alignment, scene detection, the frame classifier, the dedup rules, the screening review, figure placement, quotes and references, model pools, the MP4 audio reader, cloud transcription) and the **whole pipeline end to end with a fake AI**. What it can't cover (the local transcribers, Tesseract, canvas, WebCodecs, the real provider APIs) is listed in [`CLAUDE.md`](CLAUDE.md), which is also the contributor guide.
 
 ---
 
@@ -287,7 +310,7 @@ Vid2Study/
 │  ├─ prompts.js            every prompt
 │  ├─ scan.js · scenes.js   slide scan, scene detector, motion mask
 │  ├─ ocr.js · framekind.js OCR and the no-AI frame classifier
-│  ├─ asr.js · stt.js       Whisper in the browser, cloud speech-to-text
+│  ├─ asr.js · stt.js       audio helpers; speech-to-text chain (cloud + local)
 │  ├─ llm.js                Gemini / OpenAI-compatible / Anthropic / bridge providers
 │  ├─ algoviz.js            runs real algorithms and draws every step
 │  ├─ textbook-visuals.js   ~45 interactive example types from small parameter blocks
@@ -304,7 +327,7 @@ Vid2Study/
 │  ├─ notes-tools.js        Fix formatting, practice paper, processing log: shared by results and library
 │  ├─ standalone-html.js    one lecture as a self-contained page (save, PDF, keeping the library file in step)
 │  ├─ library-handle.js     remembers your library folder
-│  └─ vendor/               Whisper (transformers.js), ONNX runtime, Tesseract, KaTeX
+│  └─ vendor/               Tesseract, KaTeX
 ├─ bridge/                  Codex CLI, Claude CLI, Gemini web, and yt-dlp
 └─ tests/                   `npm test`: pure logic + the pipeline with a fake AI
 ```

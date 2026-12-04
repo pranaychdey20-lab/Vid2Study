@@ -11,11 +11,21 @@
   .item h3 { margin: 0; font-size: 15px; }
   .meta { font-family: var(--mono); font-size: 11px; color: #444; word-break: break-all; }
   .row button { padding: 5px 10px; }
+  .tabs { display: flex; gap: 0; border-bottom: 2px solid var(--k); }
+  .tabs button { border-bottom: 0; flex: 0 0 auto; }
+  .tabs button[aria-selected="true"] { background: var(--k); color: var(--w); }
+  .state { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 1px 6px; color: #fff; justify-self: start; }
+  .state.stopped, .state.error, .state.paused { background: var(--red); }
+  .state.running, .state.queued { background: #147742; }
 </style>
 </head>
 <body>
 <div class="top"><h1>Saved notes</h1></div>
 <main>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tabDone" aria-selected="true">Notes</button>
+    <button type="button" role="tab" id="tabOpen" aria-selected="false">Unfinished notes</button>
+  </div>
   <input id="q" type="text" placeholder="Search by title or course">
   <div class="row">
     <button id="clearProcessing" type="button">Clear processing files</button>
@@ -23,6 +33,7 @@
   </div>
   <div id="status" role="status"></div>
   <div id="list"></div>
+  <div id="openList" hidden></div>
 </main>
 <script type="module" src="library.js"></script>
 </body>

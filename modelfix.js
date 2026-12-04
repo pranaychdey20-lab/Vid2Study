@@ -6,6 +6,7 @@
  */
 import { loadSettings, saveSettings, providerModelIds } from './lib/settings.js';
 import { listModels, signInGemini } from './lib/llm.js';
+import { localEngines, usableEngines } from './lib/stt.js';
 import { checkModel, checkVision } from './lib/modelcheck.js';
 import { adviceFor, needsGeminiSignIn } from './lib/stagefix.js';
 
@@ -20,7 +21,7 @@ let busy = false;
 
 const providersFor = () => (info.slot === 'stt' ? S.providers.filter((p) => p.type === 'openai') : S.providers);
 /** cheap / vision may be left empty (they then use the Strong AI); the speech slot may be empty (Whisper on this computer) */
-const emptyLabel = () => (info.slot === 'stt' ? 'Whisper on this computer (no cloud)' : info.slot === 'strong' ? '' : info.slot === 'vision' || info.slot === 'digest' ? 'Same as the Cheap AI' : `Same as the Strong AI (${S.strong.model || 'not set'})`);
+const emptyLabel = () => (info.slot === 'stt' ? 'None: only the local transcribers (installed in Options)' : info.slot === 'strong' ? '' : info.slot === 'vision' || info.slot === 'digest' ? 'Same as the Cheap AI' : `Same as the Strong AI (${S.strong.model || 'not set'})`);
 
 function say(text, ok) {
   const el = $('testMsg');
@@ -31,13 +32,14 @@ function say(text, ok) {
 function fillModels() {
   const p = S.providers.find((x) => x.id === $('prov').value);
   const ids = providerModelIds(p);
+  const testable = !!p || info.slot === 'stt';
   $('pick').innerHTML = '';
   $('pick').append(new Option(ids.length ? `Pick a model (${ids.length})` : p ? 'No models loaded: type a name or press Load models' : '', ''), ...ids.map((m) => new Option(m, m)));
   $('pick').value = ids.includes($('model').value.trim()) ? $('model').value.trim() : '';
   $('pick').disabled = !p;
   $('model').disabled = !p;
   $('load').disabled = !p;
-  $('test').disabled = !p;
+  $('test').disabled = !testable;
 }
 
 function resetTest() { tested = null; say(''); $('go').textContent = 'Save & continue'; }
@@ -111,6 +113,12 @@ $('load').addEventListener('click', async () => {
 async function runTest() {
   const p = S.providers.find((x) => x.id === $('prov').value);
   const model = $('model').value.trim();
+  if (!p && info.slot === 'stt') {
+    const local = await localEngines();
+    const ready = usableEngines(local.engines, S.asrLanguage);
+    return ready.length ? { ok: true, text: `Installed: ${ready.map((e) => `${e.name} (${e.model})`).join(', ')}.` }
+      : { ok: false, text: `No local transcriber is ready${local.error ? ` (${local.error})` : ''}. Install one in Options > Speech-to-text.` };
+  }
   if (!p) return { ok: true, text: '' }; // "same as strong" / Whisper: nothing to test here
   if (!model) return { ok: false, text: 'Pick or type a model first.' };
   say(info.slot === 'vision' ? `Checking that ${model} can see images...` : `Checking ${model}...`);
@@ -155,10 +163,11 @@ $('go').addEventListener('click', async () => {
   if (busy) return;
   const providerId = $('prov').value;
   const model = $('model').value.trim();
+  const local = info.slot === 'stt' && !providerId;
   if (providerId && !model) return say('Pick or type a model first.', false);
   busy = true; $('go').disabled = true; $('skip').disabled = true; $('cancel').disabled = true;
   try {
-    if (providerId && tested !== 'ok' && tested !== 'bad') { // test first; a failed test needs a second click to continue anyway
+    if ((providerId || local) && tested !== 'ok' && tested !== 'bad') { // test first; a failed test needs a second click to continue anyway
       const r = await runTest();
       say(r.text, r.ok);
       tested = r.ok ? 'ok' : 'bad';
@@ -196,9 +205,11 @@ $('skip').addEventListener('click', async () => {
   window.close();
 });
 
+$('later').addEventListener('click', () => window.close()); // the job stays paused and saved
+
 $('cancel').addEventListener('click', async () => {
   if (busy) return;
-  if (!confirm('Cancel this summary? The saved progress stays, so starting it again continues from here.')) return;
+  if (!confirm('Stop this summary? The saved progress stays: press Resume later (toolbar pop-up or lectures list) to continue from here.')) return;
   await send({ type: 'CANCEL_PAUSED', id });
   window.close();
 });

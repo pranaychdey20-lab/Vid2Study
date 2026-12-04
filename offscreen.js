@@ -87,7 +87,7 @@ async function runJob(job) {
   const started = Date.now();
   // everything this page logs until the job ends belongs to it (grouped on the Activity log page)
   setJob({ id: job.jobId, title: job.title || job.url, kind: job.mode === 'youtube' ? 'youtube summary' : 'summary' });
-  log.info('job', `Started ${job.mode} job: ${job.title || job.url}`, { hours: job.durationSec ? +(job.durationSec / 3600).toFixed(2) : undefined, regenerate: !!job.regenerate, engine: job.settings?.engine, asr: job.settings?.asrModel, provider: job.settings?.strong?.provider });
+  log.info('job', `Started ${job.mode} job: ${job.title || job.url}`, { hours: job.durationSec ? +(job.durationSec / 3600).toFixed(2) : undefined, regenerate: !!job.regenerate, engine: job.settings?.engine, stt: job.settings?.stt?.model || "local", provider: job.settings?.strong?.provider });
   const videoSource = async (url, local, skipReason, sourceSignal = signal, report = progress) => (await resolveSource({
     url, local, skipReason, signal: sourceSignal, progress: report,
     headSize: value => headSize(value, job.withCookies, sourceSignal),
@@ -209,6 +209,7 @@ async function runJob(job) {
         onProgress: progress,
         regenerate: job.regenerate,
         skipStages: job.skipStages,
+        durationSec: job.durationSec,
         ...(streams?.audioBlob ? { getStreamAudio: () => streams.audioBlob } : {}),
         ...(streams?.videoBlob ? { getStreamVideo: () => streams.videoBlob } : {}),
         getSource: () => videoSource(job.videoUrl || job.url, job.local, job.skipReason),
