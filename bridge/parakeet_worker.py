@@ -41,7 +41,7 @@ def segments(result):
 
 for line in sys.stdin:
     try:
-        path = json.loads(line)['wav']
+        path = json.loads(line.lstrip('﻿'))['wav']  # a Windows app may send a byte-order mark first
         with wave.open(path) as w:
             audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
         print(json.dumps({'segments': segments(model.recognize(audio, sample_rate=16000))}), flush=True)
