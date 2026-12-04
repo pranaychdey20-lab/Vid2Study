@@ -147,7 +147,7 @@ The writer adds an **Explanation** box immediately after an item the lecture lea
 | **Parakeet** TDT 0.6B v2 (ONNX Runtime: DirectML on any Windows graphics card, Core ML on a Mac) | English only | about 2.6 / 2.8 GB | **55–68x real time, 2.0% word errors** on an RTX 5060; 5x on Intel UHD graphics |
 | **Rishi transcriber** (whisper.cpp + Whisper Large v3 Turbo; CUDA on NVIDIA, Metal on a Mac with Homebrew's `whisper-cpp`) | all, including Hindi / Hinglish | about 1.0 / 1.3 GB with an NVIDIA card, 0.6 GB without | about 20x real time, 2.8% word errors |
 
-Hindi / Hinglish lectures skip Parakeet. An installed Rishi app is detected. The old Whisper in the browser was removed: on the same clip it was slower (8x with the GPU, 2.5x without) and less accurate (6–7% errors).
+Hindi / Hinglish lectures skip Parakeet. **Already installed in the Rishi app?** Both are found automatically in Rishi's `tools` folder on any drive (no second download). **Delete** removes a transcriber's own files only (from Rishi too when it is Rishi's copy, after a warning); new installs go into their own subfolder of the folder you pick. The old Whisper in the browser was removed: on the same clip it was slower (8x with the GPU, 2.5x without) and less accurate (6–7% errors).
 
 </details>
 

@@ -18,6 +18,11 @@ export function install(id, dir) {
   return e.startInstall(dir);
 }
 
+export function remove(id) {
+  const e = byId(id);
+  return e ? e.remove() : { ok: false, detail: 'Unknown transcriber.' };
+}
+
 export function transcribe(id, wav, opts) {
   const e = byId(id);
   if (!e) throw Object.assign(new Error('Unknown transcriber.'), { status: 400 });

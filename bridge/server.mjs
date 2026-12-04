@@ -3,7 +3,8 @@
  *   GET  /health            -> { ok, backends }
  *   GET  /stt/engines       -> { engines: [...] } the optional local transcribers (localstt.mjs), installed or not, with install sizes
  *   POST /stt/transcribe?engine=rishi&language=en (body: 16 kHz WAV) -> { segments }
- *   POST /setup/pick-folder -> { dir } (the system's folder dialog) ; POST /setup/stt { engine, dir } -> start an install there
+ *   POST /setup/pick-folder -> { dir } (the system's folder dialog) ; POST /setup/stt { engine, dir } -> start an install there ;
+ *        POST /setup/stt { engine, remove: true } -> delete that install (only its own files)
  *   POST /generate          -> { backend, model, prompt, system?, images?:[{mime,b64}], json?, effort? }
  *                              reply { text, usage:{in,out}, truncated }
  *   POST /youtube/subs      -> { id } -> { text, lang }  captions through yt-dlp (youtube.mjs)
@@ -105,7 +106,7 @@ const server = createServer(async (req, res) => {
         let body = '';
         for await (const c of req) { body += c; if (body.length > 10000) return send(res, 413, { error: { message: 'Request too large.' } }, okOrigin); }
         const j = JSON.parse(body || '{}');
-        return send(res, 200, localStt.install(String(j.engine || ''), typeof j.dir === 'string' ? j.dir : ''), okOrigin);
+        return send(res, 200, j.remove === true ? localStt.remove(String(j.engine || '')) : localStt.install(String(j.engine || ''), typeof j.dir === 'string' ? j.dir : ''), okOrigin);
       }
       const table = { ytdlp: fixes.ytdlp, playwright: fixes.playwright, claude: fixes.claude, chrome: fixes.chrome, 'login-gemini': fixes.geminiLogin, 'login-claude': fixes.claudeLogin, 'login-codex': fixes.codexLogin, 'login-codex-profile': fixes.codexProfileLogin };
       if (!table[what]) return send(res, 404, { error: { message: 'Unknown setup step.' } }, okOrigin);

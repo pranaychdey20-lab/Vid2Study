@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir, cpus } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installDir, rememberDir, freeBytes, fetchVerified, unpack, hasNvidia } from './sttfiles.mjs';
+import { installDir, rememberDir, freeBytes, fetchVerified, unpack, hasNvidia, rishiDirs, removeInstall, rishiOwner } from './sttfiles.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXE = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
@@ -22,7 +22,7 @@ const onPath = () => { const r = spawnSync(process.platform === 'win32' ? 'where
 /** { gpu, cpu, model, dir } of the first usable install, or null. */
 export function findWhisper() {
   const dirs = [process.env.VID2STUDY_WHISPER_DIR, installDir('rishi'), join(HERE, 'bin', 'whisper'),
-    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Rishi', 'tools', 'whisper')].filter(Boolean);
+    ...rishiDirs().map((r) => join(r, 'tools', 'whisper'))].filter(Boolean);
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
     const at = (...p) => { const f = join(dir, ...p, EXE); return existsSync(f) ? f : null; };
@@ -63,12 +63,23 @@ export const info = { id: 'rishi', name: 'Rishi transcriber', about: 'Whisper La
 export function status() {
   const w = findWhisper();
   return { ...info, ok: !!w, model: w ? w.model.replace(/^.*[\\/]ggml-|\.bin$/g, '') : '', device: w ? (w.gpu ? 'NVIDIA GPU' : process.platform === 'darwin' ? 'Apple GPU (Metal)' : 'processor') : '',
-    dir: w?.dir || '', install: w ? null : plan(), installing, installError };
+    dir: w?.dir || '', rishi: w ? rishiOwner(w.dir) : null, install: w ? null : plan(), installing, installError };
 }
 
 /** Start the install into `dir` in the background (once); progress is in status().installing. */
-export function startInstall(dir) {
+/** Delete the install found (only its own files). In the Rishi app's folder this removes it from Rishi too. */
+export function remove() {
+  const w = findWhisper();
+  if (!w) return { ok: false, detail: 'The Rishi transcriber is not installed.' };
+  const own = ['Release', 'cuda', ...readdirSync(w.dir).filter((f) => /^ggml-.*\.bin$|^whisper-.*\.zip$/i.test(f))];
+  try { removeInstall(w.dir, own); } catch (e) { return { ok: false, detail: `Could not delete everything in ${w.dir} (is the Rishi app using it?): ${e.message}` }; }
+  rememberDir('rishi', null);
+  return { ok: true, detail: `Deleted from ${w.dir}.` };
+}
+
+export function startInstall(picked) {
   if (findWhisper()) return { ok: true, detail: 'Already installed.' };
+  const dir = join(picked, 'Vid2Study Whisper'); // its own folder, so Delete never touches anything else
   if (installing) return { ok: true, detail: 'Already installing.' };
   const p = plan();
   if (!p.ok) return { ok: false, detail: p.detail };

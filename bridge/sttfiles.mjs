@@ -4,7 +4,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join, dirname } from 'node:path';
@@ -22,9 +23,39 @@ export function installDir(engine) {
 export function rememberDir(engine, dir) {
   let all = {};
   try { all = JSON.parse(readFileSync(CONFIG, 'utf8')); } catch { /* first install */ }
-  all[engine] = dir;
+  if (dir) all[engine] = dir; else delete all[engine];
   writeFileSync(CONFIG, JSON.stringify(all, null, 2));
+  if (!dir && engine === 'rishi') rmSync(join(HERE, 'whisper.json'), { force: true }); // the older pointer
 }
+
+/**
+ * The Rishi voice assistant's folders on this computer (its models are shared, nothing is downloaded twice): the installed app,
+ * plus any folder named like "Rishi..." with a tools folder, up to two levels below each drive root and the home folder (for
+ * example D:\My Projects\Rishi- ai voice assistant). Cached for 10 minutes.
+ */
+let rishiCache = null;
+export function rishiDirs() {
+  if (rishiCache && Date.now() - rishiCache.at < 600000) return rishiCache.dirs;
+  const found = new Set();
+  const consider = (dir) => { if (/rishi/i.test(dir.split(/[\\/]/).pop()) && existsSync(join(dir, 'tools'))) found.add(dir); };
+  const skip = /^(\$|windows$|program ?files|programdata$|system volume|recovery$|node_modules$|appdata$|\.)/i;
+  const kids = (dir) => { try { return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !skip.test(d.name)).map((d) => join(dir, d.name)).slice(0, 400); } catch { return []; } };
+  const roots = [homedir(), ...(process.platform === 'win32' ? 'CDEFGHIJ'.split('').map((l) => `${l}:\\`).filter((r) => existsSync(r)) : ['/Applications', join(homedir(), 'Applications')])];
+  if (process.env.LOCALAPPDATA) consider(join(process.env.LOCALAPPDATA, 'Rishi'));
+  for (const root of roots) for (const a of kids(root)) { consider(a); for (const b of kids(a)) consider(b); }
+  rishiCache = { at: Date.now(), dirs: [...found] };
+  return rishiCache.dirs;
+}
+
+/** Remove only the files an engine installed (`names` inside `dir`), then `dir` itself if nothing else is left in it. */
+export function removeInstall(dir, names) {
+  for (const name of names) rmSync(join(dir, name), { recursive: true, force: true });
+  try { if (!readdirSync(dir).length) rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+}
+
+/** The folder of a Rishi install (or null) that `dir` belongs to: deleting there removes the model from Rishi too. */
+const same = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export const rishiOwner = (dir) => rishiDirs().find((r) => same(dir).startsWith(same(r) + '/')) || null;
 
 /** Free bytes on the drive that holds `dir` (or its nearest existing parent), or null when it cannot be read. */
 export function freeBytes(dir) {

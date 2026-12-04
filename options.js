@@ -446,14 +446,15 @@ async function drawLocalStt() {
   if (!engines) { box.innerHTML = `<div class="hint">${esc(why)}</div><div class="row"><button type="button" data-a="sttRefresh">Check again</button></div>`; return; }
   box.innerHTML = engines.map((e, i) => {
     const busy = e.installing;
-    const line = e.ok ? `Installed \u2713 ${e.model}${e.device ? ` on the ${e.device}` : ''} · ${e.dir}`
+    const line = e.ok ? `Installed \u2713 ${e.model}${e.device ? ` on the ${e.device}` : ''} · ${e.dir}${e.rishi ? ' (shared with the Rishi app)' : ''}`
       : busy ? `${busy.step}${busy.percent != null ? ` ${busy.percent}%` : ''}... You can keep using this page.`
       : e.installError ? `Install failed: ${e.installError}`
       : e.install?.ok ? `Not installed. Download about ${gb(e.install.download)}, about ${gb(e.install.disk)} on disk.` : `Not installed. ${e.install?.detail || ''}`;
     return `<div class="prov" data-engine="${esc(e.id)}"><h3>${i + 1 + (S.sttPool?.length || 0) + (S.stt.provider ? 1 : 0)}. ${esc(e.name)}</h3>
       <div class="hint">${esc(e.about)}</div>
       <div class="hint"><b>Speed:</b> ${esc(e.speed || '')}<br><b>Accuracy</b> (Indian-accented lecture test): ${esc(e.accuracy || '')}<br><b>Size:</b> ${esc(e.size || '')}</div>
-      <div class="row"><button type="button" data-a="sttInstall" ${e.ok || busy || !e.install?.ok ? 'disabled' : ''}>${e.ok ? 'Installed \u2713' : busy ? 'Installing...' : 'Install'}</button></div>
+      <div class="row"><button type="button" data-a="sttInstall" ${e.ok || busy || !e.install?.ok ? 'disabled' : ''}>${e.ok ? 'Installed \u2713' : busy ? 'Installing...' : 'Install'}</button>
+        <button type="button" data-a="sttDelete" ${e.ok && !busy ? '' : 'disabled'}>Delete</button></div>
       <div class="msg ${e.ok ? 'ok' : e.installError ? 'bad' : ''}">${esc(line)}</div></div>`;
   }).join('');
   box.engines = engines;
@@ -462,10 +463,21 @@ async function drawLocalStt() {
 $('localStt').addEventListener('click', async (ev) => {
   const a = ev.target.dataset.a;
   if (a === 'sttRefresh') { drawLocalStt(); return; }
+  const e = $('localStt').engines?.find((x) => x.id === ev.target.closest('[data-engine]')?.dataset.engine);
+  if (a === 'sttDelete' && e?.ok) {
+    const shared = e.rishi ? `\n\nThis is the Rishi app's copy (${e.rishi}): deleting it removes it from Rishi too.` : '';
+    if (!confirm(`Delete the ${e.name} from this computer?\n\nIts files in ${e.dir} are removed completely. You can install it again later.${shared}`)) return;
+    ev.target.disabled = true;
+    try {
+      const r = await bridgeSend('/setup/stt', { engine: e.id, remove: true });
+      if (!r.ok) throw new Error(r.detail || 'It could not be deleted.');
+    } catch (err) { alert(err.message); }
+    drawLocalStt();
+    return;
+  }
   if (a !== 'sttInstall') return;
-  const e = $('localStt').engines?.find((x) => x.id === ev.target.closest('[data-engine]').dataset.engine);
   if (!e?.install?.ok) return;
-  if (!confirm(`Install the ${e.name}?\n\nIt downloads about ${gb(e.install.download)} and uses about ${gb(e.install.disk)} of disk space.\n\nNext, choose the folder to install it in (any drive, for example D:).`)) return;
+  if (!confirm(`Install the ${e.name}?\n\nIt downloads about ${gb(e.install.download)} and uses about ${gb(e.install.disk)} of disk space.\n\nNext, choose the folder to install it in (any drive, for example D:). It goes into its own subfolder there.\n\nAlready installed in the Rishi app? Then nothing needs installing: it is found automatically.`)) return;
   ev.target.disabled = true;
   try {
     if (!(await bridgeUp())) throw new Error(`The local helper could not be started. Run ${STARTER} once, then press Install again.`);

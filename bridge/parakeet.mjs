@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { installDir, rememberDir, freeBytes, fetchVerified, unpack } from './sttfiles.mjs';
+import { installDir, rememberDir, freeBytes, fetchVerified, unpack, rishiDirs, removeInstall, rishiOwner } from './sttfiles.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HF = 'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main';
@@ -32,12 +32,27 @@ export const info = { id: 'parakeet', name: 'Parakeet (English only, fastest)', 
   speed: 'About 55-68x real time on an NVIDIA GPU (1-hour lecture in about 1 min); about 5x on basic laptop graphics', accuracy: '2.0% word errors', size: 'about 2.6 GB download, 2.8 GB on disk' };
 
 const pythonIn = (dir) => join(dir, 'env', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+/** The first complete install: VID2STUDY_PARAKEET_DIR, the folder chosen in Options, then the Rishi app's tools\parakeet (any drive). */
 function find() {
-  const dir = process.env.VID2STUDY_PARAKEET_DIR || installDir('parakeet');
-  if (!dir || !existsSync(pythonIn(dir))) return null;
-  const model = join(dir, 'model');
-  const whole = MODEL.every((f) => { try { return statSync(join(model, f.name)).size === f.bytes; } catch { return false; } });
-  return whole ? { dir, model, python: pythonIn(dir) } : null;
+  const dirs = [process.env.VID2STUDY_PARAKEET_DIR, installDir('parakeet'), ...rishiDirs().map((r) => join(r, 'tools', 'parakeet'))].filter(Boolean);
+  for (const dir of dirs) {
+    if (!existsSync(pythonIn(dir))) continue;
+    const model = join(dir, 'model');
+    const whole = MODEL.every((f) => { try { return statSync(join(model, f.name)).size === f.bytes; } catch { return false; } });
+    if (whole) return { dir, model, python: pythonIn(dir) };
+  }
+  return null;
+}
+const OWN_FILES = ['env', 'model', 'python', 'uv', 'uv-cache', 'worker.py']; // what an install puts in its folder
+
+/** Delete the install found (only its own files). In the Rishi app's folder this removes it from Rishi too. */
+export function remove() {
+  const p = find();
+  if (!p) return { ok: false, detail: 'Parakeet is not installed.' };
+  worker?.child.kill(); worker = null;
+  try { removeInstall(p.dir, OWN_FILES); } catch (e) { return { ok: false, detail: `Could not delete everything in ${p.dir}: ${e.message}` }; }
+  if (installDir('parakeet')) rememberDir('parakeet', null);
+  return { ok: true, detail: `Deleted from ${p.dir}.` };
 }
 
 let installing = null, installError = '', device = '';
@@ -45,7 +60,7 @@ let installing = null, installError = '', device = '';
 export function status() {
   const p = find();
   const install = UV ? { ok: true, download: MODEL_BYTES + RUNTIME_BYTES * 0.4, disk: MODEL_BYTES + RUNTIME_BYTES } : { ok: false, detail: 'Automatic install is for Windows and macOS.' };
-  return { ...info, ok: !!p, model: p ? 'tdt-0.6b-v2' : '', device: p ? device || (process.platform === 'darwin' ? 'Apple GPU (Core ML)' : 'GPU (DirectML)') : '', dir: p?.dir || '',
+  return { ...info, ok: !!p, model: p ? 'tdt-0.6b-v2' : '', device: p ? device || (process.platform === 'darwin' ? 'Apple GPU (Core ML)' : 'GPU (DirectML)') : '', dir: p?.dir || '', rishi: p ? rishiOwner(p.dir) : null,
     install: p ? null : install, installing, installError };
 }
 
@@ -54,8 +69,9 @@ function run(exe, args, env = {}) {
   if (r.status !== 0) throw new Error(`${args.slice(0, 2).join(' ')} failed: ${(r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(-2).join(' ')}`);
 }
 
-export function startInstall(dir) {
+export function startInstall(picked) {
   if (find()) return { ok: true, detail: 'Already installed.' };
+  const dir = join(picked, 'Vid2Study Parakeet'); // its own folder, so Delete never touches anything else
   if (installing) return { ok: true, detail: 'Already installing.' };
   if (!UV) return { ok: false, detail: 'Automatic install is for Windows and macOS.' };
   const free = freeBytes(dir);
