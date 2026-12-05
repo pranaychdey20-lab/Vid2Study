@@ -1,17 +1,18 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { prepare, attachmentBlock } from './convo.mjs';
 
 const WINDOWS = process.platform === 'win32';
-const LOGIN_REQUIRED = 'Sign in to ChatGPT in a terminal with `codex login`, then try again.';
+const LOGIN_REQUIRED = 'Sign in to Vid2Study’s Codex CLI in Options → Local helper.';
 const INSTALL_REQUIRED = 'Codex CLI not found. Run `npm install -g @openai/codex`, or set CODEX_BIN to the Codex executable.';
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const IMAGE_EXTENSIONS = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif']]);
-const AUTH_CONFIG = 'cli_auth_credentials_store="auto"';
+const CODEX_PROFILE = join(homedir(), '.vid2study', 'codex');
+const AUTH_CONFIG = 'cli_auth_credentials_store="file"';
 const failure = (message, status) => Object.assign(new Error(message), { status });
 let desktopBin;
 let desktopCheckedAt = -Infinity;
@@ -53,25 +54,80 @@ export function findCodex() {
   return desktopBin && existsSync(desktopBin) ? desktopBin : null;
 }
 
-function subscriptionEnv() {
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_ACCESS_TOKEN', 'CODEX_AUTH_TOKEN'].includes(key.toUpperCase())));
+function codexOptions(opts = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_ACCESS_TOKEN', 'CODEX_AUTH_TOKEN'].includes(key.toUpperCase())));
+  return { ...opts, env: { ...env, CODEX_HOME: CODEX_PROFILE }, windowsHide: true };
+}
+
+export function spawnCodexDeviceLogin(bin) {
+  mkdirSync(CODEX_PROFILE, { recursive: true, mode: 0o700 });
+  return spawn(bin, ['-c', AUTH_CONFIG, 'login', '--device-auth'], codexOptions({ stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
 let verifiedLogin;
 let pendingLogin;
 
-export async function codexLoginCheck(bin = findCodex(), signal) {
+export async function codexAuthCommand(bin, command, timeout = 8 * 60000) {
+  if (command === 'logout') {
+    verifiedLogin = null;
+    if (!existsSync(CODEX_PROFILE)) return true;
+  } else {
+    mkdirSync(CODEX_PROFILE, { recursive: true, mode: 0o700 });
+  }
+  return new Promise(resolve => execFile(bin, ['-c', AUTH_CONFIG, command],
+    codexOptions({ timeout }), error => resolve(!error)));
+}
+
+export async function codexLoginCheck(bin = findCodex(), signal, { identity = false } = {}) {
   if (!bin) return { ok: false, detail: INSTALL_REQUIRED };
-  return new Promise((resolve) => {
+  if (!existsSync(CODEX_PROFILE)) return { ok: false, detail: LOGIN_REQUIRED };
+  const status = await new Promise((resolve) => {
     execFile(bin, ['-c', AUTH_CONFIG, 'login', 'status'],
-      { env: subscriptionEnv(), windowsHide: true, timeout: 10000, signal }, (error, stdout, stderr) => {
+      codexOptions({ timeout: 10000, signal }), (error, stdout, stderr) => {
         const ok = !error && /logged in using chatgpt/i.test(`${stdout}\n${stderr}`);
         const detail = ok ? 'Signed in with ChatGPT'
           : error?.killed || typeof error?.code === 'string' ? 'Could not run Codex CLI to check the ChatGPT sign-in.'
             : LOGIN_REQUIRED;
         resolve({ ok, detail });
       });
+  });
+  if (!status.ok || !identity) return status;
+  const account = await readCodexAccount(bin, signal);
+  return account ? { ...status, account } : status;
+}
+
+/** Ask the CLI for its account label. The auth file and its tokens stay inside Codex. */
+function readCodexAccount(bin, signal) {
+  return new Promise(resolve => {
+    const child = spawn(bin, ['-c', AUTH_CONFIG, 'app-server', '--listen', 'stdio://'],
+      codexOptions({ signal, stdio: ['pipe', 'pipe', 'ignore'] }));
+    const lines = createInterface({ input: child.stdout });
+    const send = message => child.stdin.write(JSON.stringify(message) + '\n');
+    const finish = account => {
+      clearTimeout(timer);
+      lines.close();
+      if (child.exitCode === null && !child.killed) child.kill();
+      resolve(account);
+    };
+    const timer = setTimeout(() => finish(null), 7000);
+    child.stdin.on('error', () => finish(null));
+    child.on('error', () => finish(null));
+    child.on('close', () => finish(null));
+    lines.on('line', line => {
+      let reply;
+      try { reply = JSON.parse(line); } catch { return; }
+      if (reply.id === 1 && reply.result) {
+        send({ method: 'initialized' });
+        send({ id: 2, method: 'account/read', params: { refreshToken: false } });
+      } else if (reply.id === 1 || reply.id === 2) {
+        const a = reply.result?.account;
+        const plan = { team: 'Business', business: 'Business', enterprise: 'Enterprise', plus: 'Plus', pro: 'Pro', free: 'Free', edu: 'Edu' }[a?.planType];
+        finish(a?.type === 'chatgpt' && typeof a.email === 'string' && a.email.trim()
+          ? { email: a.email.trim(), plan: typeof plan === 'string' ? plan : '' } : null);
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'vid2study', version: '1.0' } } });
   });
 }
 
@@ -91,7 +147,7 @@ async function requireSubscription(bin, signal) {
 
 function runExec(bin, args, cwd, input, signal) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd, env: subscriptionEnv(), windowsHide: true, signal });
+    const child = spawn(bin, args, codexOptions({ cwd, signal }));
     const lines = createInterface({ input: child.stdout });
     let text = '', err = '', error = '', usage, spawnError;
     lines.on('line', (line) => {

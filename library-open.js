@@ -78,6 +78,7 @@ async function mount(entries, ids) {
   const edit = btn('Edit notes', 'Edit the text and move or remove the figures');
   const undo = btn('Undo'); undo.hidden = true;
   const redo = btn('Redo'); redo.hidden = true;
+  const finish = btn('Finish with AI', 'Lecture coverage, slide passages, maths and interactive examples left open by the run');
   const repair = btn('Fix formatting', 'Repair common Markdown and LaTeX problems');
   const procLog = btn('Processing log', 'What happened to the video\'s frames: slides used as text (OCR), repeats merged, frames dropped');
   const practice = btn('Generate practice paper'); practice.hidden = true;
@@ -101,7 +102,7 @@ async function mount(entries, ids) {
   applyZoom();
   const cropBox = el('input', { type: 'checkbox' });
   const cropLabel = el('label', { class: 'tog', title: 'Show only the real picture of a slide (no slide text, no presenter box). Off = the whole frame.' }, cropBox, ' Crop figures');
-  const tools = el('div', { class: 'toolbar' }, edit, undo, redo, cropLabel, repair, practice, procLog, sync, el('span', { class: 'zoom' }, zoomOut, zoomLabel, zoomIn, wideBtn));
+  const tools = el('div', { class: 'toolbar' }, edit, undo, redo, cropLabel, finish, repair, practice, procLog, sync, el('span', { class: 'zoom' }, zoomOut, zoomLabel, zoomIn, wideBtn));
   const view = createNotesView({ out, toast: toastUi, onDraw: () => {
     cropBox.disabled = !view.hasCrops; cropBox.checked = view.hasCrops && view.cropOn;
     cropLabel.classList.toggle('off', !view.hasCrops);
@@ -109,7 +110,7 @@ async function mount(entries, ids) {
   } });
   cropBox.addEventListener('change', () => view.setCrop(cropBox.checked));
   view.wireEditBar({ edit, undo, redo });
-  mountNotesTools({ view, repair, practice, log: procLog, toast: toastUi });
+  mountNotesTools({ view, finish, repair, practice, log: procLog, toast: toastUi });
 
   // keep a LIBRARY lecture's file in step with edits: one rebuild, a few seconds after the last change, never on open
   let opening = false, inLibrary = false, timer = 0, writing = Promise.resolve();

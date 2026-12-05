@@ -6,6 +6,7 @@ const { getResult } = await import('./lib/db.js');
 const { calls, failures } = await import('./lib/llm.js');
 const { normalizeSettings } = await import('./lib/settings.js');
 const settings = normalizeSettings({ providers:[{id:'g',type:'gemini',name:'G',apiKey:'k',baseUrl:'x'},{id:'o',type:'openai',name:'O',apiKey:'k',baseUrl:'http://localhost:11434/v1'}], strong:{provider:'g',model:'BIG'}, cheap:{provider:'o',model:'small'}, visuals:false, practiceQuestions:false, researchReferences:false });
+settings.transcriptAudit = false; // the transcript audit has its own case (quality.mjs); these count the writer calls
 globalThis.fetch = async () => { throw new Error("offline (tests never use the network)"); };
 const mk=(min)=>{let s='';for(let t=0;t<min*60;t+=20) s+=`[${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}] word ${t} blah blah\n`;return s;};
 const run=async(key,min,extra={})=>{calls.length=0; const prog=[]; await runLocalPipeline({mode:'text',key,title:'T',course:'C',settings:{...settings,...extra},signal:new AbortController().signal,onProgress:(s,p,t)=>prog.push(s+':'+t),transcript:mk(min)}); return {r:await getResult(key),calls:[...calls],prog};};
@@ -111,7 +112,7 @@ console.log('long ok', b.r.usage.bySlot, b.r.pipeline.chunks);
   const separate = await run('separate-paper', 20, { practiceQuestions: true, practice: { provider: 'o', model: 'paper' } });
   const paper = separate.calls.find(c => c.task === 'QUESTIONS');
   assert.equal(paper?.model, 'paper');
-  assert.match(paper.prompt, /RAW LECTURE TRANSCRIPT\n[\s\S]*word 0 blah blah/);
+  assert.match(paper.all, /RAW LECTURE TRANSCRIPT\n[\s\S]*word 0 blah blah/); // the transcript travels as a file
   assert.match(separate.r.summary_markdown, /Supplemental explanation continues here/);
   assert.doesNotMatch(paper.prompt, /Supplemental explanation continues here/);
   failures.push({ model: 'paper', task: 'QUESTIONS', reply: 'I seem to be encountering an error.' });

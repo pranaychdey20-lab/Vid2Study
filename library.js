@@ -55,7 +55,7 @@ let open = [], tab = new URLSearchParams(location.search).get('tab') === 'unfini
 const STATE = { stopped: 'STOPPED', error: 'FAILED', paused: 'PAUSED: MODEL DID NOT WORK', running: 'RUNNING', queued: 'WAITING' };
 async function loadOpen() {
   open = (await chrome.runtime.sendMessage({ type: 'GET_RESUMABLE' }).catch(() => null))?.items || [];
-  $('tabOpen').textContent = `Unfinished notes (${open.filter(i => !['running', 'queued'].includes(i.status)).length})`;
+  $('tabOpen').textContent = `Unfinished notes (${open.length})`;
   $('tabDone').textContent = `Notes (${all.length})`;
   drawOpen();
   clearTimeout(poll);

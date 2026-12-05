@@ -13,7 +13,7 @@ const base = {
 const transcript = (min) => { let s = ''; for (let t = 0; t < min * 60; t += 20) s += `[${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}] word ${t} blah blah\n`; return s; };
 const run = async (key, settings) => {
   calls.length = 0;
-  await runLocalPipeline({ mode: 'text', key, title: 'T', course: 'C', settings: normalizeSettings({ ...base, ...settings }), signal: new AbortController().signal, onProgress() {}, transcript: transcript(20) });
+  await runLocalPipeline({ mode: 'text', key, title: 'T', course: 'C', settings: normalizeSettings({ ...base, transcriptAudit: false, ...settings }), signal: new AbortController().signal, onProgress() {}, transcript: transcript(20) });
   return { r: await getResult(key), calls: [...calls] };
 };
 

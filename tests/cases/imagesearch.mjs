@@ -7,7 +7,7 @@ import {
 import { calls, failures } from './lib/llm.js';
 import { lookupAssistantWeb } from './lib/websearch.js';
 import { addWebFigure, addWebFigures, figureList } from './lib/notes-figures.js';
-import { unconfirmedQuote } from './lib/figure-dedupe.js';
+import { slidePassage } from './lib/figure-dedupe.js';
 
 const commons = parseCommons({ query: { pages: { 2: { index: 2, title: 'File:Pneumatic arm.jpg', imageinfo: [{ mime: 'image/jpeg', thumburl: 'https://upload.wikimedia.org/x/960px-a.jpg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Pneumatic_arm.jpg', extmetadata: { LicenseShortName: { value: '<b>CC BY 4.0</b>' } } }] },
   1: { index: 1, title: 'File:Doc.svg', imageinfo: [{ mime: 'image/svg+xml', thumburl: 'https://upload.wikimedia.org/d.svg' }] } } } });
@@ -200,8 +200,6 @@ assert.match(pair.summary_raw, /system has cylinders\.\n\n\[\[FRAME:5\]\]\n\n\[\
 assert.deepEqual(figureList(pair).map(f => [f.file, f.n]), [['a.png', 1], ['prototype.jpg', 2], ['diagram.jpg', 3]]);
 assert.match(pair.summary_markdown, /https:\/\/research\.example\/prototype.*\n\n!\[Figure 3: Cylinder diagram\]/);
 
-const q = unconfirmedQuote('On the slide', 'Robots never rest', '03:10', 12, 'Robots n3ver rest');
-assert.match(q, /^> \*\*On the slide \(03:10\):\*\* Robots never rest\n> \*/);
-assert.match(q, /Its raw reading of that slide: “Robots n3ver rest”\. Compare with frame F12\./);
-assert.match(unconfirmedQuote('Quote', 'x', '', 0, ''), /could read no text/);
+assert.equal(slidePassage('On the slide', 'Robots never rest', '03:10'), '> **On the slide (03:10):** Robots never rest');
+assert.equal(slidePassage('Quote', 'x', ''), '> **Quote:** x');
 console.log('image search ok');

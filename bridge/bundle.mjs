@@ -47,6 +47,24 @@ export function splitEvidence(text, fallbackName = 'data/evidence.md') {
   return out;
 }
 
+const PART = 60000; // characters: what the CLI's Read tool takes in one go
+
+/** A long file as parts cut at line ends: [[name, text]]. */
+export function inParts(rel, text, size = PART) {
+  if (text.length <= size) return [[rel, text]];
+  const parts = [];
+  let cur = '';
+  for (const line of text.split('\n')) {
+    for (let at = 0; at === 0 || at < line.length; at += size) {
+      const piece = line.slice(at, at + size);
+      if (cur && cur.length + piece.length + 1 > size) { parts.push(cur); cur = ''; }
+      cur += piece + '\n';
+    }
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts.map((t, i) => [rel.replace(/(\.[a-z]+)?$/, `-part${String(i + 1).padStart(2, '0')}$1`), t]);
+}
+
 const safeName = name => String(name || 'file.txt').replace(/[^\w. -]/g, '').slice(0, 60) || 'file.txt';
 
 /**
@@ -58,8 +76,8 @@ export function writeBundle({ attachments = [], images = [] }) {
   const files = [];
   const put = (rel, data) => { writeFileSync(join(dir, rel), data); files.push(rel); };
   for (const a of attachments) {
-    const parts = splitEvidence(a.text, 'data/' + safeName(a.name).replace(/\.txt$/, '') + '.md');
-    for (const [rel, text] of Object.entries(parts)) put(rel, text);
+    const parts = splitEvidence(a.text, 'data/' + safeName(a.name).replace(/\.(?:txt|md)$/, '') + '.md');
+    for (const [rel, text] of Object.entries(parts)) for (const [name, piece] of inParts(rel, text)) put(name, piece);
   }
   if (images.length) mkdirSync(join(dir, 'frames'));
   images.forEach((im, i) => {
@@ -87,6 +105,6 @@ export function bundleInstructions({ files, imageCount }) {
 
 FILES (bundle mode): the lecture evidence the instructions above call "attached" or "listed" is NOT in this message. It is in the current folder:
 ${files.filter(f => f !== 'README.txt').map(f => '- ' + f).join('\n')}
-${files.some(f => f.startsWith('data/')) ? 'Read EVERY file in data/ completely with the Read tool before writing. ' : ''}${imageCount ? `Open EVERY one of the ${imageCount} pictures in frames/ with the Read tool and judge it from what you see (frames/image-1 is "Image 1" in the instructions above, and so on; a name ending in _F12 is the frame labelled F12, one ending in _assignment-image-3 is "Assignment image 3").` : ''}
+${files.some(f => f.startsWith('data/')) ? 'Read EVERY file in data/ completely with the Read tool before writing (files ending -part01, -part02... are one document, in order). ' : ''}${imageCount ? `Open EVERY one of the ${imageCount} pictures in frames/ with the Read tool and judge it from what you see (frames/image-1 is "Image 1" in the instructions above, and so on; a name ending in _F12 is the frame labelled F12, one ending in _assignment-image-3 is "Assignment image 3").` : ''}
 Then write the COMPLETE answer, exactly as the instructions above ask for it in a reply (every marker, every required final line), to notes.md in the current folder with the Write tool, as ONE file written in one go (the file holds only that answer, also when it is JSON). Finally reply with the single word DONE. Do not put the answer in your reply.`;
 }

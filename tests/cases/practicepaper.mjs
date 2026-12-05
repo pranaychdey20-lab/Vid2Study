@@ -31,8 +31,9 @@ try {
   const call = calls.at(-1);
   assert.equal(call.model, 'paper');
   assert.equal(call.images, 0);
-  assert.match(call.prompt, /\$x\^2\$[\s\S]*\| A \| 3 \|[\s\S]*chart values[\s\S]*ASSIGNMENT MATERIAL/);
-  assert.doesNotMatch(call.prompt, /RAW TRANSCRIPT|images\/frame\.png|Old paper/);
+  assert.match(call.attached, /\$x\^2\$[\s\S]*\| A \| 3 \|[\s\S]*chart values/, 'the notes travel as a file');
+  assert.match(call.prompt, /attached file notes\.md[\s\S]*ASSIGNMENT MATERIAL/);
+  assert.doesNotMatch(call.all, /RAW TRANSCRIPT|images\/frame\.png|Old paper/);
   assert.match(paper, /\*\*Q1\.\*\*[\s\S]*Assignment question review[\s\S]*Excluded/);
   assert.match(paper, /^### \[T1\] Kernels$/m);
   assert.match(paper, /^\*\*Ans\.\*\*$/m);

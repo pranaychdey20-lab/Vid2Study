@@ -160,7 +160,7 @@ async function init() {
   if (!result) { $('status').textContent = 'No saved summary for this lecture yet.'; return; }
   $('debug').hidden = !result.debug; // TEMP DEBUG
   if (previewView) document.body.classList.add('wide-preview');
-  tools = mountNotesTools({ view, repair: $('repair'), practice: $('practice'), log: $('procLog'), toast });
+  tools = mountNotesTools({ view, finish: $('finish'), repair: $('repair'), practice: $('practice'), log: $('procLog'), toast });
   await tools.refreshPractice();
   document.title = result.title;
   $('status').remove();

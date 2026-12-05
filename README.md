@@ -168,7 +168,7 @@ The local bridge in [`bridge/`](bridge) connects Vid2Study to browser sessions a
 | Provider | Sign-in |
 |---|---|
 | **Gemini web** | Sign in with Google in the bridge’s dedicated Chrome profile. The bridge refreshes its session from that profile. |
-| **ChatGPT (Codex CLI)** | Use **Sign in to ChatGPT** in Options or run `codex login`. The optional shared-profile button opens device-code verification in Gemini’s Chrome profile. Enable device-code sign-in in ChatGPT first. Codex saves its own CLI session and uses your plan’s Codex limits. |
+| **ChatGPT (Codex CLI)** | Use **Sign in** in the ChatGPT row under **Options → Local helper**. Vid2Study keeps its credentials in a dedicated local Codex profile, separate from the desktop app and regular CLI. Sign in once after updating to choose which account or workspace supplies usage. |
 | **Claude CLI** | Use **Sign in to Claude** in Options or run `claude auth login`. Claude Code saves its own CLI session. |
 
 1. Load the extension in Chrome first, then run the setup file once. It installs what is missing, asks you to sign in, and enables **Start bridge** in Options, which also fills in the bridge token. After that the extension starts the bridge when it needs it.
@@ -187,6 +187,8 @@ The local bridge in [`bridge/`](bridge) connects Vid2Study to browser sessions a
 
    If macOS asks whether Terminal or Chrome may access the folder, allow it, or keep the folder outside Downloads, Desktop and Documents. Run the setup file again after moving the folder or changing your Node installation.
 2. Open **Options → Local helper**. A green dot means connected. A red dot means the provider needs attention and its sign-in button is available. Grey means the bridge could not check the session.
+   Connected providers show their account details when the CLI or browser supplies them.
+   **Sign in again** replaces the current Gemini, Codex CLI, or Claude CLI login and opens the provider’s sign-in page without a terminal window. Gemini signs out of Google only in the bridge’s dedicated Chrome profile.
 3. In **Options → Add provider**, choose your bridge provider and assign it to a model role. On manual setup (Linux), use the token printed by the bridge in the provider’s **Bridge token** field.
 4. After updating files in `bridge/`, restart the bridge once so it loads the changes. After updating extension files, reload Vid2Study in `chrome://extensions`.
 

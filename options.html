@@ -14,6 +14,8 @@
   .session-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: #787878; }
   .session-dot[data-state="connected"] { background: #147742; }
   .session-dot[data-state="disconnected"] { background: #bc2929; }
+  [data-session-account] { display: block; margin: 3px 0 0 15px; overflow-wrap: anywhere; font-weight: normal; }
+  [data-session-account][hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -27,22 +29,22 @@
       <button id="addProv" type="button">Add provider</button>
     </div>
     <div class="hint">Paste just the key: the service (Gemini, Groq, OpenAI, Anthropic, OpenRouter, xAI, DeepSeek, Qwen, ...) is recognised from it, and its URL and models are filled in. Services with unrecognisable keys (Mistral, Together, Ollama, your own server) need the URL as well. Settings save automatically as you edit them.</div>
-    <div class="hint"><b>ChatGPT (Codex CLI)</b>, <b>Claude CLI</b>, <b>Gemini web</b> and <b>yt-dlp</b> use the local bridge. Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once to enable automatic startup and token setup. To use ChatGPT Plus, install Codex CLI with <code>npm install -g @openai/codex</code> if needed, then run <code>codex login</code> and sign in with ChatGPT. Add <b>ChatGPT (Codex CLI)</b> below and select a model with a reasoning level, such as <code>gpt-6.2-sol:high</code>. Other bridge providers use names such as <code>sonnet:high</code>, <code>hydrogen-low</code>.</div>
+    <div class="hint"><b>ChatGPT (Codex CLI)</b>, <b>Claude CLI</b>, <b>Gemini web</b> and <b>yt-dlp</b> use the local bridge. Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once to enable automatic startup and token setup. For Codex, use the ChatGPT sign-in button in Local helper and add <b>ChatGPT (Codex CLI)</b> as a provider.</div>
     <div class="prov" id="bridgeBox">
-      <h3>Local helper (Claude CLI, Gemini web, yt-dlp)</h3>
-      <p class="hint">Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once, then sign in to the providers you plan to use. Vid2Study reuses existing provider sessions. ChatGPT device sign-in opens the Gemini bridge profile and requires device code sign-in enabled in your ChatGPT account.</p>
+      <h3>Local helper (Codex CLI, Claude CLI, Gemini web, yt-dlp)</h3>
+      <p class="hint">Run <code>bridge/Start-Bridge.cmd</code> (Windows) or <code>bridge/Start-Bridge.command</code> (Mac) once. Vid2Study has its own Codex CLI sign-in. For Gemini, signing in again signs out of Google in the bridge’s Chrome profile.</p>
       <div id="bridgeLogins">
         <div class="site" data-session="geminiLogin">
-          <span><span class="session-dot" aria-hidden="true"></span>Gemini · <span data-session-status>Checking…</span></span>
-          <div class="row"><button type="button" data-fix="login-gemini" disabled>Sign in</button></div>
+          <span><span class="session-dot" aria-hidden="true"></span>Gemini · <span data-session-status>Checking…</span><small data-session-account hidden></small></span>
+          <div class="row"><button type="button" data-fix="reauth-gemini">Sign in</button></div>
         </div>
         <div class="site" data-session="codexLogin">
-          <span><span class="session-dot" aria-hidden="true"></span>ChatGPT · Codex CLI · <span data-session-status>Checking…</span></span>
-          <div class="row"><button type="button" data-fix="login-codex" disabled>Sign in</button> <button type="button" data-fix="login-codex-profile" disabled>Use Gemini’s Chrome profile</button></div>
+          <span><span class="session-dot" aria-hidden="true"></span>ChatGPT · Codex CLI · <span data-session-status>Checking…</span><small data-session-account hidden></small></span>
+          <div class="row"><button type="button" data-fix="reauth-codex-isolated">Sign in</button></div>
         </div>
         <div class="site" data-session="claudeLogin">
-          <span><span class="session-dot" aria-hidden="true"></span>Claude CLI · <span data-session-status>Checking…</span></span>
-          <div class="row"><button type="button" data-fix="login-claude" disabled>Sign in</button></div>
+          <span><span class="session-dot" aria-hidden="true"></span>Claude CLI · <span data-session-status>Checking…</span><small data-session-account hidden></small></span>
+          <div class="row"><button type="button" data-fix="reauth-claude">Sign in</button></div>
         </div>
       </div>
       <div class="row"><button type="button" id="bridgeCheck">Check setup</button><button type="button" id="bridgeStart">Start bridge</button><button type="button" id="bridgeStop">Stop bridge</button></div>
@@ -84,6 +86,15 @@
     <div id="cheapPool"></div>
     <div class="row" style="margin-top:6px"><button type="button" id="addCheap">Add a fallback model</button></div>
     <div class="hint">The Cheap AI is a pool. If the model above fails (rate limit, quota, outage), the next one here answers, then the next, in this order, as many as you add. Also used by the Vision, Video type and Transcript summary AIs when those are left empty. The job pauses only when every model in the pool has failed.</div>
+  </section>
+
+  <section>
+    <h2>Checking AI</h2>
+    <label for="checkerProv">Provider</label>
+    <select id="checkerProv"></select>
+    <label for="checkerModelPick">Model</label>
+    <select id="checkerModelPick"></select>
+    <div class="hint">Does every check and small repair, in as few calls as possible: the whole transcript against the notes (one call, however long the lecture), every figure and unconfirmed slide (one picture call), interactive examples and maths fixes. The transcript, notes and pictures travel as files. Pick a model that reads images and a long context. If it fails or is out of its limit, the Cheap AI pool is tried; the Strong AI is not used. Empty = the Cheap AI pool.</div>
   </section>
 
   <section>
@@ -231,6 +242,12 @@
     <select id="practiceModelPick"></select>
     <label class="check"><input id="practiceQuestions" type="checkbox"> Enable practice paper generation from saved notes</label>
     <div class="hint">Combined notes offer a practice paper when they’re ready. You can also start one from saved notes and add assignment or sample questions.</div>
+    <label class="check"><input id="transcriptAudit" type="checkbox"> Check the notes against the whole transcript and add what is missing</label>
+    <div class="hint">One call to the Checking AI for the whole transcript (shared with the interactive examples).</div>
+    <label class="check"><input id="figureReview" type="checkbox"> Check every figure: drop teacher-only and title pictures, turn text slides into text, make demonstrations into a clip</label>
+    <div class="hint">One picture call to the Checking AI.</div>
+    <label class="check"><input id="interactiveExamples" type="checkbox"> Add interactive examples (sliders and quizzes) to technical notes</label>
+    <div class="hint">Playable in the preview and the saved HTML; the PDF shows the starting values.</div>
     <label class="check"><input id="webSearch" type="checkbox"> Use web search for notes and practice questions</label>
     <div class="hint">Notes look up specific gaps. Practice papers use model search where supported or receive search results from Vid2Study.</div>
     <div class="hint">Checks names and facts and adds short background. Gemini (Google Search), Anthropic and OpenRouter models search by themselves. For every other model (Groq, OpenAI, DeepSeek, Ollama, ...) the extension searches DuckDuckGo and Wikipedia itself, with no key, and gives the writer the results. Search may cost extra on some plans.</div>
