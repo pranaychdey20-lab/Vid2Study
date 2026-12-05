@@ -2,7 +2,7 @@
  * Parakeet TDT 0.6B v2 (NVIDIA, English only): the fastest local transcriber. Tested on a 4.4-minute Indian-accented lecture clip:
  * 1.7% word errors, 62x real time on an RTX 5060 and 5x on Intel UHD graphics through DirectML (any Windows graphics card), against
  * 2.3% and ~15x for the Rishi transcriber. Runs in a small Python worker (parakeet_worker.py) that keeps the model on the GPU and stops
- * after 5 idle minutes. Install (into the folder the student picks): uv (a standalone Python installer) sets up Python + ONNX Runtime
+ * when its transcription ends. Install (into the folder the student picks): uv (a standalone Python installer) sets up Python + ONNX Runtime
  * (DirectML on Windows, Core ML on a Mac) in <dir>/env, and the model (ONNX, Hugging Face istupakov/parakeet-tdt-0.6b-v2-onnx) goes to
  * <dir>/model, every file checked against its published SHA-256.
  */
@@ -49,7 +49,7 @@ const OWN_FILES = ['env', 'model', 'python', 'uv', 'uv-cache', 'worker.py']; // 
 export function remove() {
   const p = find();
   if (!p) return { ok: false, detail: 'Parakeet is not installed.' };
-  worker?.child.kill(); worker = null;
+  if (worker) return { ok: false, detail: 'Wait for Parakeet to finish before deleting it.' };
   try { removeInstall(p.dir, OWN_FILES); } catch (e) { return { ok: false, detail: `Could not delete everything in ${p.dir}: ${e.message}` }; }
   if (installDir('parakeet')) rememberDir('parakeet', null);
   return { ok: true, detail: `Deleted from ${p.dir}.` };
@@ -60,7 +60,7 @@ let installing = null, installError = '', device = '';
 export function status() {
   const p = find();
   const install = UV ? { ok: true, download: MODEL_BYTES + RUNTIME_BYTES * 0.4, disk: MODEL_BYTES + RUNTIME_BYTES } : { ok: false, detail: 'Automatic install is for Windows and macOS.' };
-  return { ...info, ok: !!p, model: p ? 'tdt-0.6b-v2' : '', device: p ? device || (process.platform === 'darwin' ? 'Apple GPU (Core ML)' : 'GPU (DirectML)') : '', dir: p?.dir || '', rishi: p ? rishiOwner(p.dir) : null,
+  return { ...info, ok: !!p, model: p ? 'tdt-0.6b-v2' : '', device: worker ? device : '', dir: p?.dir || '', rishi: p ? rishiOwner(p.dir) : null,
     install: p ? null : install, installing, installError };
 }
 
@@ -96,48 +96,98 @@ export function startInstall(picked) {
 }
 
 // ---------- the worker: started on first use, kept while lectures are being transcribed ----------
-let worker = null, idle = null, chain = Promise.resolve();
-function startWorker(p) {
-  const child = spawn(p.python, [join(HERE, 'parakeet_worker.py'), p.model], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+let worker = null, idle = null, stopping = Promise.resolve();
+function startWorker(p, session, cpu = false) {
+  const child = spawn(p.python, [join(HERE, 'parakeet_worker.py'), p.model, ...(cpu ? ['cpu'] : [])], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = createInterface({ input: child.stdout });
   const waiting = [];
   let err = '';
   child.stderr.on('data', (d) => { err = (err + d).slice(-1500); });
   lines.on('line', (l) => waiting.shift()?.(l));
-  const gone = () => { if (worker?.child === child) worker = null; for (const w of waiting.splice(0)) w(null); };
-  child.on('exit', gone);
+  const gone = () => { for (const w of waiting.splice(0)) w(null); };
+  const closed = new Promise(resolve => child.once('close', resolve));
+  child.on('close', () => {
+    if (worker?.child === child) { worker = null; device = ''; }
+    gone();
+  });
   child.on('error', gone);
+  child.stdin.on('error', () => { child.kill(); gone(); });
   const next = () => new Promise((resolve) => waiting.push(resolve));
   const ready = next().then((l) => {
     if (!l?.startsWith('READY')) throw new Error(`Parakeet did not start: ${(l || err).trim().slice(-300)}`);
-    device = { DmlExecutionProvider: 'GPU (DirectML)', CoreMLExecutionProvider: 'Apple GPU (Core ML)' }[l.split(' ')[1]] || 'processor';
+    current.device = { DmlExecutionProvider: 'GPU (DirectML)', CUDAExecutionProvider: 'GPU (CUDA)', CoreMLExecutionProvider: 'Apple GPU (Core ML)' }[l.trim().split(/\s+/)[1]] || 'CPU';
+    if (worker === current) device = current.device;
   });
-  worker = { child, ready, ask: async (wav) => { child.stdin.write(JSON.stringify({ wav }) + '\n'); return next(); } };
-  return worker;
+  const current = { child, closed, ready, session, ask: (wav) => {
+    const reply = next();
+    child.stdin.write(JSON.stringify({ wav }) + '\n');
+    return reply;
+  } };
+  worker = current;
+  return current;
+}
+
+/** Stop the requested worker, or any worker when switching transcribers. */
+export async function release(session) {
+  const current = worker;
+  if (!current || (session && current.session !== session)) return stopping;
+  clearTimeout(idle);
+  worker = null;
+  device = '';
+  current.child.kill();
+  stopping = current.closed;
+  await stopping;
 }
 
 /** @param {Buffer} wav 16 kHz mono PCM */
-export function transcribe(wav, { signal } = {}) {
-  const job = chain.then(async () => {
-    signal?.throwIfAborted();
-    const p = find();
-    if (!p) throw Object.assign(new Error('Parakeet is not installed. Install it in Options > Speech-to-text.'), { status: 503 });
-    clearTimeout(idle);
-    const w = worker || startWorker(p);
-    await w.ready;
-    const tmp = mkdtempSync(join(tmpdir(), 'v2s-parakeet-'));
-    try {
-      writeFileSync(join(tmp, 'audio.wav'), wav);
-      const line = await w.ask(join(tmp, 'audio.wav'));
+export async function transcribe(wav, { signal, session } = {}) {
+  signal?.throwIfAborted();
+  const p = find();
+  if (!p) throw Object.assign(new Error('Parakeet is not installed. Install it in Options > Speech-to-text.'), { status: 503 });
+  await stopping;
+  if (worker && worker.session !== session) await release();
+  clearTimeout(idle);
+  const tmp = mkdtempSync(join(tmpdir(), 'v2s-parakeet-'));
+  const file = join(tmp, 'audio.wav');
+  const deadline = AbortSignal.timeout(8 * 60000);
+  const active = signal ? AbortSignal.any([deadline, signal]) : deadline;
+  const abort = () => { worker?.child.kill(); };
+  active.addEventListener('abort', abort, { once: true });
+  try {
+    active.throwIfAborted();
+    writeFileSync(file, wav);
+    const ask = async (w) => {
+      await w.ready;
+      active.throwIfAborted();
+      const line = await w.ask(file);
+      active.throwIfAborted();
       if (!line) throw new Error('The Parakeet worker stopped.');
       const j = JSON.parse(line);
       if (j.error) throw new Error(j.error);
-      return { segments: j.segments, model: 'tdt-0.6b-v2', device };
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-      idle = setTimeout(() => { worker?.child.kill(); worker = null; }, 5 * 60000); // frees the GPU memory between lectures
+      if (!Array.isArray(j.segments)) throw new Error('Parakeet returned no segment data.');
+      return { segments: j.segments, model: 'tdt-0.6b-v2', device: w.device };
+    };
+    let result;
+    const attempt = worker || startWorker(p, session);
+    try { result = await ask(attempt); }
+    catch (e) {
+      active.throwIfAborted();
+      if (attempt.device === 'CPU' || !attempt.device) throw e;
+      await release();
+      active.throwIfAborted();
+      result = await ask(startWorker(p, session, true));
     }
-  });
-  chain = job.catch(() => {});
-  return job;
+    if (session) {
+      idle = setTimeout(() => { void release(session); }, 30000);
+      idle.unref();
+    }
+    return result;
+  } catch (error) {
+    await release();
+    throw error;
+  } finally {
+    active.removeEventListener('abort', abort);
+    if (!session) await release();
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }

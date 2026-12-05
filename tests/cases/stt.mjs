@@ -1,6 +1,6 @@
 globalThis.document = { createElement: () => ({ getContext: () => ({}) }) };
 const assert=(await import('node:assert')).default;
-const { transcribeCloud } = await import('./lib/stt.js');
+const { transcribeCloud, transcribeLocal } = await import('./lib/stt.js');
 const { posts } = await import('./lib/llm.js');
 const SR=16000, dur=1500; // 25 min -> 3 windows of 10 min
 const audio={length:dur*SR, slice:async(a,b)=>{const x=new Float32Array(b-a); for(let i=0;i<x.length;i++) x[i]=0.2*Math.sin(i/10); return x;}};
@@ -15,6 +15,47 @@ const s2=await transcribeCloud(quiet,{ref:{provider:{baseUrl:'x'},model:'m'},lan
 const s3=await transcribeCloud({length:60*SR,slice:audio.slice},{ref:{provider:{baseUrl:'x'},model:'m'},language:'auto',mapTime:(s)=>s*2,signal:new AbortController().signal,progress(){}});
 assert.equal(posts[0].form.get('language'),null); assert.equal(s3[0].start,2);
 console.log('stt ok');
+
+// A Parakeet session spans its audio windows and is released on success, failure or cancellation.
+{
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  const controller = new AbortController();
+  let mode = 'success';
+  globalThis.fetch = async (url, options) => {
+    const parsed = new URL(url);
+    requests.push(parsed);
+    if (parsed.pathname === '/stt/release') {
+      assert.equal(options.signal.aborted, false);
+      return Response.json({ ok: true });
+    }
+    if (mode === 'cancel') {
+      controller.abort();
+      controller.signal.throwIfAborted();
+    }
+    if (mode === 'failure') return Response.json({ error: { message: 'worker failed' } }, { status: 503 });
+    return Response.json({ segments: [{ start: 0, end: 1, text: 'test audio' }], device: 'CPU' });
+  };
+  const options = {
+    bridge: { url: 'http://localhost:8787', token: 'test' },
+    engine: { id: 'parakeet', name: 'Parakeet', model: 'tdt' },
+    signal: controller.signal, progress() {}
+  };
+  const shortSlice = { length: 302 * SR, slice: () => audio.slice(0, 2 * SR) };
+  try {
+    await transcribeLocal(shortSlice, options);
+    assert.deepEqual(requests.map(url => url.pathname), ['/stt/transcribe', '/stt/transcribe', '/stt/release']);
+    assert.equal(new Set(requests.map(url => url.searchParams.get('session'))).size, 1);
+    mode = 'failure';
+    await assert.rejects(transcribeLocal(shortSlice, options), /worker failed/);
+    assert.equal(requests.at(-1).pathname, '/stt/release');
+    mode = 'cancel';
+    await assert.rejects(transcribeLocal(shortSlice, options), { name: 'AbortError' });
+    assert.equal(requests.at(-1).pathname, '/stt/release');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
 // model names per service: OpenAI's whisper-1 chosen with Groq is swapped for Groq's model before sending
 {
   const { sttModelFor, sttModelsFor } = await import('./lib/stt.js');

@@ -23,10 +23,29 @@ export function remove(id) {
   return e ? e.remove() : { ok: false, detail: 'Unknown transcriber.' };
 }
 
-export function transcribe(id, wav, opts) {
+let queue = Promise.resolve();
+const shutdown = new AbortController();
+function ordered(work) {
+  const next = queue.then(work);
+  queue = next.catch(() => {});
+  return next;
+}
+
+export function transcribe(id, wav, opts = {}) {
   const e = byId(id);
   if (!e) throw Object.assign(new Error('Unknown transcriber.'), { status: 400 });
-  return e.transcribe(wav, opts);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, shutdown.signal]) : shutdown.signal;
+  return ordered(async () => {
+    signal.throwIfAborted();
+    if (e !== parakeet) await parakeet.release();
+    return e.transcribe(wav, { ...opts, signal });
+  });
+}
+
+export const release = session => ordered(() => parakeet.release(session));
+export function stop() {
+  shutdown.abort();
+  return release();
 }
 
 export { pickFolder };

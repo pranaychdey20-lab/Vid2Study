@@ -43,7 +43,7 @@ const FILES = {
   cuda: { name: 'whisper-cublas-12.4.0-bin-x64.zip', url: `${RELEASE}/whisper-cublas-12.4.0-bin-x64.zip`, bytes: 459854042, sha256: 'c12a563333d3c3707be70754dc0e87c1cb58aa6333a87055bbcf9b524488dfb0' },
   model: { name: 'ggml-large-v3-turbo-q5_0.bin', url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin', bytes: 574041195, sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2' }
 };
-let installing = null, installError = '';
+let installing = null, installError = '', transcribing = false;
 
 /** What an install would fetch here: bytes to download and to keep on disk (the GPU build unpacks to about 1.5x its zip). */
 function plan() {
@@ -69,6 +69,7 @@ export function status() {
 /** Start the install into `dir` in the background (once); progress is in status().installing. */
 /** Delete the install found (only its own files). In the Rishi app's folder this removes it from Rishi too. */
 export function remove() {
+  if (transcribing) return { ok: false, detail: 'Wait for the Rishi transcriber to finish before deleting it.' };
   const w = findWhisper();
   if (!w) return { ok: false, detail: 'The Rishi transcriber is not installed.' };
   const own = ['Release', 'cuda', ...readdirSync(w.dir).filter((f) => /^ggml-.*\.bin$|^whisper-.*\.zip$/i.test(f))];
@@ -109,10 +110,19 @@ export function readSegments(json) {
 function run(exe, args, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { cwd: dirname(exe), windowsHide: true, signal, stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = '';
-    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    child.on('error', reject);
-    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`whisper-cli stopped (code ${code}): ${err.trim().split('\n').slice(-3).join(' ')}`))));
+    let err = '', failure;
+    let device;
+    child.stderr.on('data', d => {
+      err = (err + d).slice(-2000);
+      if (/using CUDA\d* backend/i.test(err)) device = 'GPU (CUDA)';
+      if (/using Metal backend/i.test(err)) device = 'Apple GPU (Metal)';
+    });
+    child.on('error', error => { failure = error; });
+    child.on('close', (code) => {
+      if (failure || signal?.aborted) return reject(signal?.aborted ? signal.reason : failure);
+      if (code === 0) return resolve(device || 'CPU');
+      reject(new Error(`whisper-cli stopped (code ${code}): ${err.trim().split('\n').slice(-3).join(' ')}`));
+    });
   });
 }
 
@@ -126,22 +136,27 @@ export function transcribe(wav, { language = 'en', signal } = {}) {
     if (!w) throw Object.assign(new Error('The Rishi transcriber is not installed. Install it in Options > Speech-to-text.'), { status: 503 });
     const lang = /^[a-z]{2,3}$|^auto$/.test(language) ? language : 'en';
     const tmp = mkdtempSync(join(tmpdir(), 'v2s-whisper-'));
+    transcribing = true;
     try {
       const file = join(tmp, 'audio.wav'), out = join(tmp, 'out');
       writeFileSync(file, wav);
       // greedy decoding (beam search was ~15% slower for the same words on lecture audio), timestamps (-oj); -mc 0 stops repeat loops
-      const args = ['-m', w.model, '-f', file, '-l', lang, '-oj', '-of', out, '-np', '-mc', '0',
+      const args = ['-m', w.model, '-f', file, '-l', lang, '-oj', '-of', out, '-mc', '0',
         '-t', String(Math.max(2, Math.min(8, Math.floor(cpus().length / 2))))];
-      let device = w.gpu ? 'gpu' : 'cpu';
-      try { await run(w.gpu || w.cpu, args, signal); }
+      const gpu = !!w.gpu || process.platform === 'darwin';
+      let device;
+      try { device = await run(w.gpu || w.cpu, gpu ? args : [...args, '-ng'], signal); }
       catch (e) {
-        if (signal?.aborted || !w.gpu || !w.cpu) throw e;
+        if (signal?.aborted || !gpu) throw e;
         console.log(`Whisper on the GPU failed (${e.message}); using the CPU build.`);
-        device = 'cpu';
-        await run(w.cpu, args, signal);
+        rmSync(`${out}.json`, { force: true });
+        device = await run(w.cpu || w.gpu, [...args, '-ng'], signal);
       }
-      return { segments: readSegments(readFileSync(`${out}.json`, 'utf8')), model: status().model, device };
-    } finally { rmSync(tmp, { recursive: true, force: true }); }
+      return { segments: readSegments(readFileSync(`${out}.json`, 'utf8')), model: w.model.replace(/^.*[\\/]ggml-|\.bin$/g, ''), device };
+    } finally {
+      transcribing = false;
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
   chain = job.catch(() => {});
   return job;
