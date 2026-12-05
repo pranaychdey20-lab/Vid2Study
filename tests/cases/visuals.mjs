@@ -17,6 +17,12 @@ for (const bad of ['process.exit()', 'constructor', 'x.y', '__proto__', 'alert(1
 
 // ---- every example in the writer guide must be a real, drawable visual
 const SAMPLES = {
+  regression_fit: [{ points: [[1, 2], [2, 4], [3, 5], [4, 4], [5, 5]] }, { points: [[1, 2], [2, 5], [3, 10], [4, 17]], degree: 2 }],
+  split_threshold: [{ values: [1, 2, 3, 4, 5, 6], labels: ['D', 'C', 'B', 'B', 'A', 'A'], feature: 'hours' }],
+  logistic_curve: [{ b0: -4, b1: 1.5, points: [[1, 0], [2, 0], [3, 1], [4, 1]] }, { b0: 0, b1: 1 }],
+  gradient_descent: [{ fn: '(x-3)^2', start: -2, rate: 0.1 }],
+  neuron: [{ inputs: [1, 0.5], weights: [0.8, -0.4], bias: 0.1 }],
+  margin_classifier: [{ points: [[1, 1, 1], [2, 2, 1], [-1, -1, -1], [-2, 0, -1]], w: [0.5, 0.5], b: 0 }],
   image_lab: [{ scene: 'low_contrast', ops: ['clahe'], histogram: true, pixels: { x: 40, y: 40, size: 4 } }, { scene: 'window', ops: ['blur', 'highpass'], profile: true }, { scene: 'landscape', ops: [{ op: 'gamma', gamma: 0.5 }, 'equalize', 'sharpen'], chain: true }, { scene: 'sine', freq: 3, ops: ['laplacian'], profile: true, pixels: true }],
   histogram: [{ values: [0, 50, 100, 150], frequencies: [3, 3, 4, 2] }, { data: [1, 2, 2, 3, 3, 3, 9], bins: 4 }, { pixels: [10, 20, 200, 250] }],
   equation_steps: [{ steps: ['a=b+c', { tex: 'a-c=b', note: 'subtract c' }] }],

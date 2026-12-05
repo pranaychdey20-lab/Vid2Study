@@ -4,7 +4,7 @@
  * web app's StreamGenerate endpoint (page tokens `at`/`bl`/`sid` come from GET /app and are cached).
  * Pictures are uploaded before the prompt is sent. The underlying web protocol can change without notice.
  */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longFetch } from './longfetch.mjs';
@@ -42,6 +42,13 @@ async function loadJar() {
   try { jar = JSON.parse(await readFile(SESSION, 'utf8')); } catch { jar = null; }
 }
 async function saveJar() { if (jar) await writeFile(SESSION, JSON.stringify(jar), { mode: 0o600 }).catch(() => {}); }
+
+export async function forgetGeminiHttpSession() {
+  await Promise.allSettled([refreshing, bootstrapping]);
+  jar = null;
+  page = null;
+  await rm(SESSION, { force: true });
+}
 
 /** Replace the jar with cookies exported from the signed-in browser profile (opens headless Chrome briefly). */
 export function refreshCookies() {

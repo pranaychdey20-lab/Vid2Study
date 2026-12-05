@@ -2,13 +2,13 @@
  * Environment checks and fixes shared by setup.mjs (terminal) and the bridge's /status + /setup/* endpoints
  * (the Options page button). Every check returns { ok, detail } and never throws.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findClaude } from './claude.mjs';
-import { codexLoginCheck, findCodex } from './codex.mjs';
-import { openMacTerminal, registerNativeMac, shQuote } from './mac.mjs';
+import { codexAuthCommand, codexLoginCheck, findCodex } from './codex.mjs';
+import { registerNativeMac } from './mac.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
@@ -50,18 +50,24 @@ export function claudeLoginCheck() {
   try {
     const r = spawnSync(bin, ['auth', 'status', '--json'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
     const j = JSON.parse(r.stdout);
-    return j.loggedIn ? { ok: true, detail: `Signed in to Claude (${j.authMethod || 'account'})` } : { ok: false, detail: 'Claude CLI is not signed in' };
+    if (!j.loggedIn) return { ok: false, detail: 'Claude CLI is not signed in' };
+    const email = typeof j.email === 'string' ? j.email.trim() : '';
+    const organization = typeof j.orgName === 'string' ? j.orgName.trim() : '';
+    return { ok: true, detail: `Signed in to Claude (${j.authMethod || 'account'})`,
+      ...(email || organization ? { account: { email, organization } } : {}) };
   } catch { return { ok: false, detail: 'Could not read the Claude sign-in status' }; }
 }
 
-export async function geminiLoginCheck({ refresh = false } = {}) {
+export async function geminiLoginCheck({ refresh = false, identity = false } = {}) {
   if (!playwrightCheck().ok || !chromeCheck().ok) return { ok: false, detail: 'Needs Chrome and playwright-core first' };
   try {
     const { geminiHttpReady } = await import('./geminihttp.mjs');
-    if (await geminiHttpReady({ refresh })) return { ok: true, detail: 'Signed in to Gemini web (fast HTTP path ready)' };
-    const { geminiSignedIn } = await import('./geminiweb.mjs');
-    const ok = await geminiSignedIn();
-    return { ok, detail: ok ? 'Signed in to Gemini web' : 'Not signed in to Gemini web' };
+    if ((refresh || !identity) && await geminiHttpReady({ refresh }) && !identity) {
+      return { ok: true, detail: 'Signed in to Gemini web (fast HTTP path ready)' };
+    }
+    const { geminiBrowserLoginStatus } = await import('./geminiweb.mjs');
+    const status = await geminiBrowserLoginStatus({ identity });
+    return { ...status, detail: status.ok ? 'Signed in to Gemini web' : 'Not signed in to Gemini web' };
   } catch (e) { return { ok: false, detail: String(e.message).split('\n')[0] }; }
 }
 
@@ -69,8 +75,8 @@ export async function geminiLoginCheck({ refresh = false } = {}) {
 export async function status({ deep = false } = {}) {
   const out = { node: nodeCheck(), playwright: playwrightCheck(), chrome: chromeCheck(), claude: claudeCheck(), claudeLogin: claudeLoginCheck() };
   [out.codexLogin, out.geminiLogin, out.ytdlp] = await Promise.all([
-    codexLoginCheck(),
-    deep ? geminiLoginCheck() : { ok: null, detail: 'Not checked (use the full check)' },
+    codexLoginCheck(undefined, undefined, { identity: deep }).then(result => ({ ...result, isolated: true })),
+    deep ? geminiLoginCheck({ identity: true }) : { ok: null, detail: 'Not checked (use the full check)' },
     ytdlpCheck()
   ]);
   return out;
@@ -91,18 +97,13 @@ const runLong = (cmd, args, inherit, { shell = WIN, visible = inherit } = {}) =>
   c.on('close', (code) => resolve(code === 0));
 });
 
-/**
- * Windows: run `command` in a new terminal window. The line goes to cmd VERBATIM: Node would otherwise escape the quotes as \",
- * which cmd does not understand, so `start` read part of the window title as the program ("Windows cannot find 'sign-in\'").
- * /s removes only the outer pair of quotes, so a quoted program path inside survives. `hold` = /k keeps the window open.
- */
-export function openTerminal(title, command, hold = '/k') {
-  const c = spawn('cmd.exe', ['/d', '/s', '/c', `"start "${title}" cmd.exe /s ${hold} "${command}""`], { detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true });
-  c.on('error', () => {});
-  c.unref();
-}
-
 let geminiLoginWindow;
+const hiddenClaudeAuth = (bin, args, timeout) => new Promise(resolve => {
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  execFile(bin, ['auth', ...args], { cwd: HERE, env, windowsHide: true, timeout }, error => resolve(!error));
+});
 
 /** Fixes. Each returns { ok, detail }. */
 export const fixes = {
@@ -127,7 +128,7 @@ export const fixes = {
     return { ok: ok && chromeCheck().ok, detail: ok ? 'Chrome installed' : 'Could not install Chrome (get it from google.com/chrome)' };
   },
   /** Opens a visible window for the user to sign in; resolves when it is closed. Passwords are never touched. */
-  async geminiLogin(inherit = false, { chatgpt = false } = {}) {
+  async geminiLogin(inherit = false, { chatgpt = false, replace = false } = {}) {
     if (!playwrightCheck().ok || !chromeCheck().ok) return { ok: false, detail: 'Gemini sign-in needs Chrome and playwright-core. Use Check setup in Options.' };
     if (geminiLoginWindow && geminiLoginWindow.chatgpt !== chatgpt) {
       return { ok: false, detail: 'Finish the sign-in already open in the bridge Chrome profile, then try again.' };
@@ -135,13 +136,12 @@ export const fixes = {
     if (!geminiLoginWindow) {
       geminiLoginWindow = (async () => {
         const { withGeminiLogin } = await import('./geminiweb.mjs');
-        const args = ['login.mjs', ...(chatgpt ? ['--chatgpt'] : [])];
-        // the ChatGPT device code is printed in a terminal, so from the extension it needs a visible one
-        const inTerminal = () => MAC ? openMacTerminal('Vid2Study ChatGPT sign-in', [process.execPath, ...args].map(shQuote).join(' '), { cwd: HERE, wait: true })
-          : runLong('start', ['"Vid2Study ChatGPT sign-in"', '/wait', `"${process.execPath}"`, ...args], false, { visible: true });
-        const opened = await withGeminiLogin(() => chatgpt && !inherit
-          ? inTerminal()
-          : runLong(process.execPath, args, inherit, { shell: false }));
+        if (replace && !chatgpt) {
+          const { forgetGeminiHttpSession } = await import('./geminihttp.mjs');
+          await forgetGeminiHttpSession();
+        }
+        const args = ['login.mjs', ...(chatgpt ? ['--chatgpt'] : []), ...(replace ? ['--replace'] : [])];
+        const opened = await withGeminiLogin(() => runLong(process.execPath, args, inherit, { shell: false }));
         if (!opened) return { ok: false, detail: chatgpt
           ? 'ChatGPT device sign-in did not complete. Enable device code sign-in in ChatGPT settings or use Sign in to ChatGPT.'
           : 'Could not open the Gemini sign-in window. Close any existing bridge sign-in window and try again.' };
@@ -151,29 +151,32 @@ export const fixes = {
     }
     return geminiLoginWindow;
   },
-  async codexLogin() {
+  async codexLogin({ replace = false, profile = false } = {}) {
     const bin = findCodex();
     if (!bin) return { ok: false, detail: 'Install Codex CLI with npm install -g @openai/codex, then try again.' };
+    if (profile && (!chromeCheck().ok || !playwrightCheck().ok)) {
+      return { ok: false, detail: 'The bridge Chrome profile needs Chrome and playwright-core. Use Check setup in Options.' };
+    }
     const checked = await codexLoginCheck(bin);
-    if (checked.ok) return checked;
-    const ok = await runLong(bin, ['-c', 'cli_auth_credentials_store="auto"', 'login'], false, { shell: false });
-    return ok ? codexLoginCheck(bin) : { ok: false, detail: 'ChatGPT sign-in did not complete. Run codex login in a terminal to see the error.' };
+    if (checked.ok && !replace) return checked;
+    if (replace && !(await codexAuthCommand(bin, 'logout', 15000)) && checked.ok) {
+      return { ok: false, detail: 'Could not sign out of the previous Codex session. Try again.' };
+    }
+    if (profile) return fixes.geminiLogin(false, { chatgpt: true });
+    const ok = await codexAuthCommand(bin, 'login');
+    return ok ? codexLoginCheck(bin) : { ok: false, detail: 'The ChatGPT sign-in did not finish. Try opening it again from Options.' };
   },
-  async codexProfileLogin() {
-    const checked = await codexLoginCheck();
-    if (checked.ok) return checked;
-    if (!findCodex()) return checked;
-    if (!WIN && !MAC) return { ok: false, detail: 'Stop the bridge, then run node login.mjs --chatgpt in the bridge folder.' };
-    return fixes.geminiLogin(false, { chatgpt: true });
-  },
-  /** Claude sign-in needs a terminal; open one on Windows and macOS, else the user runs `claude auth login`. */
-  async claudeLogin(inherit = false) {
+  async claudeLogin(inherit = false, { replace = false } = {}) {
     const bin = findClaude();
     if (!bin) return { ok: false, detail: 'Install the Claude CLI first.' };
     if (inherit) { const ok = await runLong(WIN ? `"${bin}"` : bin, ['auth', 'login'], true); return { ok, detail: 'Claude sign-in finished' }; }
-    if (WIN) { openTerminal('Claude sign-in', `"${bin}" auth login`); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
-    if (MAC) { await openMacTerminal('Claude sign-in', `${shQuote(bin)} auth login`); return { ok: true, detail: 'A terminal window opened: finish signing in there, then check again.' }; }
-    return { ok: false, detail: 'Run `claude auth login` in a terminal, then check again.' };
+    const checked = claudeLoginCheck();
+    if (checked.ok && !replace) return checked;
+    if (replace && !(await hiddenClaudeAuth(bin, ['logout'], 15000)) && checked.ok) {
+      return { ok: false, detail: 'Could not sign out of the previous Claude session. Try again.' };
+    }
+    const ok = await hiddenClaudeAuth(bin, ['login', '--claudeai'], 8 * 60000);
+    return ok ? claudeLoginCheck() : { ok: false, detail: 'The Claude sign-in did not finish. Try opening it again from Options.' };
   }
 };
 

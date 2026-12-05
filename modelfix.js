@@ -21,7 +21,7 @@ let busy = false;
 
 const providersFor = () => (info.slot === 'stt' ? S.providers.filter((p) => p.type === 'openai') : S.providers);
 /** cheap / vision may be left empty (they then use the Strong AI); the speech slot may be empty (Whisper on this computer) */
-const emptyLabel = () => (info.slot === 'stt' ? 'None: only the local transcribers (installed in Options)' : info.slot === 'strong' ? '' : info.slot === 'vision' || info.slot === 'digest' ? 'Same as the Cheap AI' : `Same as the Strong AI (${S.strong.model || 'not set'})`);
+const emptyLabel = () => (info.slot === 'stt' ? 'None: only the local transcribers (installed in Options)' : info.slot === 'strong' ? '' : info.slot === 'vision' || info.slot === 'digest' || info.slot === 'check' ? 'Same as the Cheap AI' : `Same as the Strong AI (${S.strong.model || 'not set'})`);
 
 function say(text, ok) {
   const el = $('testMsg');
@@ -59,7 +59,8 @@ async function init() {
   $('vAdvice').textContent = providerAvailable ? adviceFor(info) : 'Resume with your saved settings or choose a replacement model below.';
   $('geminiLoginRow').hidden = !needsGeminiSignIn(info) || !S.providers.some((p) => p.id === info.provider && p.type === 'geminiweb');
   $('slotNote').textContent = info.fallback
-    ? `The ${info.slotLabel} is not set, so the Strong AI was used for this step. Pick the model this role should use from now on, or choose "Same as the Strong AI" and change the Strong AI instead.`
+    ? (info.slot === 'check' ? 'No Checking AI is set, so the Cheap AI pool did this step. Pick the model that should do the checks from now on.'
+      : `The ${info.slotLabel} is not set, so the Strong AI was used for this step. Pick the model this role should use from now on, or choose "Same as the Strong AI" and change the Strong AI instead.`)
     : `This sets the ${info.slotLabel}.`;
 
   // provider list: the slot's own choice, plus "same as strong" / "Whisper" where that is allowed

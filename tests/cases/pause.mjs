@@ -9,7 +9,9 @@ const { calls, failures } = await import('./lib/llm.js');
 const { normalizeSettings } = await import('./lib/settings.js');
 globalThis.fetch = async () => { throw new Error('offline'); };
 
+const quiet = { transcriptAudit: false, figureReview: false, interactiveExamples: false }; // the checks have their own case (quality.mjs)
 const base = {
+  ...quiet,
   providers: [{ id: 'g', type: 'gemini', name: 'G', apiKey: 'k', baseUrl: 'x' }, { id: 'o', type: 'openai', name: 'O', apiKey: 'k', baseUrl: 'http://localhost:11434/v1' }],
   strong: { provider: 'g', model: 'BIG' }, cheap: { provider: 'o', model: 'small' }, practiceQuestions: false
 };
@@ -108,7 +110,7 @@ const pauses = async (fn) => { try { await fn(); } catch (e) { return e; } asser
 
 // every stage table entry names a known slot, and skippable ones say what skipping does
 for (const [id, s] of Object.entries(STAGE)) {
-  assert.ok(['stt', 'vision', 'cheap', 'strong', 'digest', 'practice'].includes(s.slot), id);
+  assert.ok(['stt', 'vision', 'cheap', 'strong', 'digest', 'practice', 'check'].includes(s.slot), id);
   if (s.skip) assert.ok(s.skipNote, `${id} needs a skip note`);
 }
 console.log('pause ok');

@@ -46,7 +46,7 @@ function drawProviders() {
       <div class="row" style="margin-top:6px">
         <button type="button" data-a="check">Check model</button><button type="button" data-a="checkVision">Check vision</button></div>
       <div class="msg" data-r="check"></div>
-      ${p.type === 'geminiweb' ? `<div class="row"><button type="button" data-a="geminiLogin" ${$('bridgeLogins').querySelector('[data-session="geminiLogin"] .session-dot').dataset.state === 'connected' ? 'disabled' : ''}>Sign in to Gemini</button></div>` : ''}
+      ${p.type === 'geminiweb' ? `<div class="row"><button type="button" data-a="geminiLogin">Sign in to Gemini</button></div>` : ''}
       <div class="msg" data-r="status">${p.models?.length ? `${p.models.length} models loaded.` : ''}</div>
     </div>`).join('');
   fillSelects();
@@ -66,6 +66,7 @@ const SLOTS = [
   { k: 'digest', prov: 'digestProv', model: 'digestModel', optional: true, none: 'Same as Cheap AI' },
   { k: 'strongFallback', prov: 'strongFbProv', model: 'strongFbModel', optional: true, none: 'No fallback' },
   { k: 'practice', prov: 'practiceProv', model: 'practiceModel', optional: true },
+  { k: 'check', prov: 'checkerProv', model: 'checkerModel', optional: true, none: 'Same as Cheap AI' },
   { k: 'visionFallback', prov: 'visionFbProv', model: 'visionFbModel', optional: true, none: 'Automatic: Claude CLI (haiku), if set up' }
 ];
 
@@ -343,7 +344,11 @@ $('providers').addEventListener('click', async (e) => {
     const out = box.querySelector('[data-r="check"]');
     e.target.disabled = true;
     setMsg(out, 'Finish signing in to Google in the Chrome window, then close that window.');
-    try { setMsg(out, await signInGemini(p), true); }
+    try {
+      if (!(await bridgeUp())) throw new Error('Start the local helper before signing in.');
+      if (!p.apiKey) await autoToken();
+      setMsg(out, await signInGemini(p, { replace: true }), true);
+    }
     catch (err) { setMsg(out, err.message, false); }
     finally { e.target.disabled = false; refreshSessions().catch(() => {}); }
   } else if (a === 'check' || a === 'checkVision') {
@@ -415,9 +420,9 @@ async function autoToken() {
   if (r.running) need.forEach((p) => fetchModels(p.id, { quiet: true }));
 }
 async function bridgeCall(path, method = 'GET') {
-  const timeout = path === '/setup/login-codex-profile' ? 960000 : 600000;
-  const res = await fetch(`${bridgeUrl()}${path}`, { method, headers: { 'x-bridge-token': bridgeTok() }, signal: AbortSignal.timeout(timeout) });
+  const res = await fetch(`${bridgeUrl()}${path}`, { method, headers: { 'x-bridge-token': bridgeTok() }, signal: AbortSignal.timeout(600000) });
   if (res.status === 401) throw new Error('The bridge is running but the token is wrong. Paste the token from bridge/token.txt.');
+  if (res.status === 404 && path.startsWith('/setup/reauth-')) throw new Error('Restart the local helper to load the new sign-in buttons.');
   return res.json();
 }
 // ---------- the optional local transcribers: Install (size first, then a folder) / Installed ----------
@@ -499,16 +504,23 @@ function paintSessions(status, fallback = 'Status unavailable') {
   for (const row of $('bridgeLogins').querySelectorAll('[data-session]')) {
     if (row.dataset.signingIn) continue;
     const session = status?.[row.dataset.session];
-    const connected = session?.ok === true;
+    const oldCodexBridge = row.dataset.session === 'codexLogin' && session && session.isolated !== true;
+    const connected = session?.ok === true && !oldCodexBridge;
     const disconnected = session?.ok === false;
     row.querySelector('.session-dot').dataset.state = connected ? 'connected' : disconnected ? 'disconnected' : 'unknown';
     const label = row.querySelector('[data-session-status]');
-    label.textContent = connected ? 'Connected' : disconnected ? 'Needs attention' : fallback;
+    label.textContent = oldCodexBridge ? 'Restart bridge to enable separate sign-in'
+      : connected ? 'Connected' : disconnected ? 'Needs attention' : fallback;
     label.title = session?.detail || '';
-    for (const button of row.querySelectorAll('button')) button.disabled = !disconnected;
-    if (row.dataset.session === 'geminiLogin') {
-      for (const button of $('providers').querySelectorAll('[data-a="geminiLogin"]')) button.disabled = connected;
-    }
+    const account = row.querySelector('[data-session-account]');
+    const identity = session?.account;
+    account.textContent = connected
+      ? [identity?.name, identity?.email, identity?.organization, identity?.plan].filter(Boolean).join(' · ') || 'Account identity unavailable'
+      : '';
+    account.hidden = !connected;
+    const signIn = row.querySelector('button');
+    signIn.textContent = connected ? 'Sign in again' : 'Sign in';
+    for (const button of row.querySelectorAll('button')) button.disabled = false;
   }
 }
 
@@ -552,12 +564,21 @@ async function bridgeAction(e) {
   const what = e.target.dataset.fix;
   if (!what) return;
   const row = e.target.closest('[data-session]');
-  if (row) row.dataset.signingIn = 'true';
+  if (row?.dataset.signingIn) return;
+  if (row) {
+    row.dataset.signingIn = 'true';
+    row.querySelector('[data-session-account]').hidden = true;
+    row.querySelector('[data-session-status]').textContent = 'Signing in…';
+  }
   for (const button of row?.querySelectorAll('button') || [e.target]) button.disabled = true;
-  setMsg($('bridgeMsg'), what === 'login-codex-profile'
-    ? 'Enter the code shown in the terminal in the Chrome window opened by the bridge.'
-    : what.startsWith('login') ? 'Complete the sign-in in the window that opens.' : 'Working, this can take a minute...');
-  try { const r = await bridgeCall(`/setup/${what}`, 'POST'); setMsg($('bridgeMsg'), r.detail || r.error?.message || 'Done', r.ok); if (!what.startsWith('login')) await bridgeCheck(); } catch (err) { setMsg($('bridgeMsg'), err.message, false); }
+  setMsg($('bridgeMsg'), row ? 'Complete the sign-in in the browser window that opens.' : 'Working, this can take a minute...');
+  try {
+    if (row && !(await bridgeUp())) throw new Error(`Start the local helper or run ${STARTER} once, then try again.`);
+    if (row && !bridgeTok()) await autoToken();
+    const r = await bridgeCall(`/setup/${what}`, 'POST');
+    setMsg($('bridgeMsg'), r.detail || r.error?.message || 'Done', r.ok);
+    if (!row) await bridgeCheck();
+  } catch (err) { setMsg($('bridgeMsg'), err.message, false); }
   if (row) {
     sessionVersion++;
     if (sessionCheck) await sessionCheck.catch(() => {});
@@ -613,6 +634,9 @@ async function load() {
   $('writeFullTranscript').checked = S.writeFullTranscript !== false;
   $('practiceQuestions').checked = S.practiceQuestions !== false;
   $('researchReferences').checked = S.researchReferences !== false;
+  $('transcriptAudit').checked = S.transcriptAudit !== false;
+  $('interactiveExamples').checked = S.interactiveExamples !== false;
+  $('figureReview').checked = S.figureReview !== false;
   $('attachData').checked = S.attachData !== false;
   $('bundleFiles').checked = S.bundleFiles !== false;
   $('visionZip').checked = S.visionZip !== false;
@@ -670,6 +694,9 @@ function readForm() {
     writeFullTranscript: $('writeFullTranscript').checked,
     practiceQuestions: $('practiceQuestions').checked,
     researchReferences: $('researchReferences').checked,
+    transcriptAudit: $('transcriptAudit').checked,
+    interactiveExamples: $('interactiveExamples').checked,
+    figureReview: $('figureReview').checked,
     attachData: $('attachData').checked,
     bundleFiles: $('bundleFiles').checked,
     visionZip: $('visionZip').checked,

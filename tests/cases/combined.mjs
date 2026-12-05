@@ -4,11 +4,12 @@ globalThis.chrome = { runtime: { getURL: path => path } };
 globalThis.fetch = async () => { throw new Error('offline'); };
 
 const { planCombined, stitchCombined, runCombined } = await import('./lib/combined.js');
-const { combinedNotesTitle, savedNotesTitle } = await import('./lib/common.js');
+const { addCombinedLectureList, combinedLectures, combinedNotesTitle, savedNotesTitle } = await import('./lib/common.js');
 const { runLocalPipeline, formatReferences } = await import('./lib/local-pipeline.js');
 const { getFrame, getResult, putResult, getDraft, putDraft, putFrame } = await import('./lib/db.js');
 const { normalizeSettings } = await import('./lib/settings.js');
 const { calls, failures } = await import('./lib/llm.js');
+const { renderMarkdown } = await import('./lib/md.js');
 const lecture = (n, duration, chapter = '', module = 'Module 1') => ({ url: `https://video.example/${n}.mp4`, title: `Video ${n}`, duration, chapter, module });
 const selected = [lecture(1, '13:31', 'Spatial'), lecture(2, '16:15', 'Spatial'), lecture(3, '13:07', 'Spatial'),
   lecture(4, '16:56', 'Histogram'), lecture(5, '11:08', 'Histogram'), lecture(6, '13:08', 'Histogram')];
@@ -99,6 +100,18 @@ try {
   assert.equal(calls.filter(call => call.task === 'QUESTIONS').length, 0);
   assert.equal(extracted, 3);
   const result = await getResult(job.url);
+  const lectures = [
+    { title: 'Video 1', module: 'Module 1', chapter: 'Spatial' },
+    { title: 'Video 2', module: 'Module 1', chapter: 'Spatial' },
+    { title: 'Video 3', module: 'Module 1', chapter: 'Histogram' }
+  ];
+  assert.deepEqual(result.sourceLectures, lectures);
+  const top = '# Combined notes\n\n## Lectures covered\n\n- **Module 1**\n  - **Spatial**: Video 1 + Video 2\n  - **Histogram**: Video 3\n\n## Overview';
+  assert.ok(result.summary_raw.startsWith(top));
+  assert.ok(result.summary_markdown.startsWith(top));
+  assert.match(renderMarkdown(top), /<li><strong>Module 1<\/strong>[\s\S]*<ul>[\s\S]*<li><strong>Spatial<\/strong>: Video 1 \+ Video 2<\/li>/);
+  assert.deepEqual(combinedLectures({ ...result, sourceLectures: undefined }), lectures.map(({ title }) => ({ title })), 'recover lecture names from older notes');
+  assert.equal(addCombinedLectureList(result.summary_markdown, lectures), result.summary_markdown, 'opening notes does not duplicate the list');
   assert.match(result.summary_markdown, /## Chapter: Spatial[\s\S]*First detail[\s\S]*Video: Video 2[\s\S]*Recovered detail[\s\S]*## Chapter: Histogram[\s\S]*Histogram detail/);
   const secondFrame = result.frames.find(frame => frame.sourceVideo === 'Video 2');
   assert.ok(secondFrame, 'the similar slide from Video 2 survives');
@@ -126,7 +139,8 @@ try {
   assert.deepEqual(seen, ['combined:recheck:part:0:source:0', 'combined:recheck:part:0']);
 }
 
-const checkedJob = { ...job, url: 'combined:boundary-check', settings: { ...settings, researchReferences: true }, batch: [job.batch[0]] };
+// with the transcript check off, an unmatched checklist item still pauses the writer (with it on, the one check call gets the item instead)
+const checkedJob = { ...job, url: 'combined:boundary-check', settings: { ...settings, researchReferences: true, transcriptAudit: false }, batch: [job.batch[0]] };
 const runWithChecklist = async options => options.evidenceOnly ? {
   evidence: { segments: [{ start: 0, end: 60, text: 'The camera measures light. The complete example shows an impulse and a filter applied to a neighborhood of nine pixels. The lesson explains this calculation step by step with a comparison of two methods.' }], scan: { frames: [], duration: 60 } }
 } : runLocalPipeline({ ...options, deferPractice: true });

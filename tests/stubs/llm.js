@@ -50,6 +50,15 @@ export async function generate(p, model, o) {
     const refs = '\n=== REFERENCES ===\n[{"kind":"document","title":"Basic Treaty of 1972","author":"FRG and GDR","at":"00:40","why":"West Germany recognised East Germany"},{"kind":"book","title":"The Berlin Wall: A World Divided","author":"Frederick Taylor","at":"01:00","why":"cited for the building of the wall"}]';
     return { text: '=== BRIEF ===\nBRIEF-LINE about gods\n=== TIMELINE ===\n' + lines.replace(/story goes on and on/g, 'SUMMARY-LINE') + refs + type, usage: { in: 100, out: 100 } };
   }
+  if (task === 'AUDIT') {
+    const n = Number(/For each of the (\d+) video/.exec(o.prompt)?.[1] || 1);
+    return { text: Array.from({ length: n }, (_, i) => '=== VIDEO ' + (i + 1) + '\nNOTHING_MISSING').join('\n') + '\n=== END', usage: { in: 5, out: 5 } };
+  }
+  if (task === 'FIGCHECK') {
+    const figures = [...o.prompt.matchAll(/^Image \d+ = Figure (\d+)$/gm)].map((m) => '=== FIGURE ' + m[1] + ' | keep');
+    const slides = [...o.prompt.matchAll(/^Image \d+ = Slide (\d+)$/gm)].map((m) => '=== SLIDE ' + m[1] + '\nNOT ON SLIDE');
+    return { text: [...figures, ...slides].join('\n') + '\n=== END', usage: { in: 5, out: 5 } };
+  }
   if (task === 'CHUNK') return { text: '## [00:00] Topic\n- point (F1)\n- another', usage: { in: 100, out: 50 } };
   if (task === 'FINAL') return { text: '## Overview\n- ov\n\n## Exam hints\n- eh', usage: { in: 10, out: 10 } };
   if (task === 'QUESTIONS') return { text: '## Practice questions\n### Topic 1\n**Q1.** Why?\n\n**Answer:** 1. because $x=1$', usage: { in: 50, out: 50 } };

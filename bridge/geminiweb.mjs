@@ -53,16 +53,30 @@ async function context() {
 }
 
 /** Is the saved profile signed in to Google? (Opens the headless browser; closes it again if we opened it.) */
-export async function geminiSignedIn() {
+export async function geminiBrowserLoginStatus({ identity = false } = {}) {
   return inProfile(async () => {
     const wasOpen = !!ctx;
     const c = await context();
     const page = await c.newPage();
     try {
       await page.goto('https://gemini.google.com/app', { waitUntil: 'domcontentloaded', timeout: 120000 });
-      if (await signedOut(page)) return false;
+      if (await signedOut(page)) return { ok: false };
       await page.locator('[role=textbox]').first().waitFor({ timeout: 45000 }).catch(() => {});
-      return !(await signedOut(page)) && await page.locator('[role=textbox]').first().isVisible();
+      const ok = !(await signedOut(page)) && await page.locator('[role=textbox]').first().isVisible();
+      if (!ok || !identity) return { ok };
+      // Read only the active profile avatar, since a Google account menu can list several accounts.
+      const avatar = page.locator('[aria-label^="Google Account" i], [title^="Google Account" i], a[href^="https://accounts.google.com/SignOutOptions"]').first();
+      const labels = await avatar.evaluate(node => [node.getAttribute('aria-label'), node.getAttribute('title')], null,
+        { timeout: 2000 }).catch(() => []);
+      let account;
+      for (const label of labels) {
+        const text = String(label || '').trim().replace(/^Google Account(?:\s+menu)?\s*:?\s*/i, '');
+        const email = text.match(/[^\s<>()@]+@[^\s<>()@]+\.[^\s<>()@]+/)?.[0];
+        if (!email && !/^Google Account\s*:/i.test(String(label || '').trim())) continue;
+        const name = email ? text.replace(email, '').replace(/\s*\(\s*\)\s*$/, '').trim() : text.trim();
+        if (email || name) account = { email: email || account?.email, name: name || account?.name };
+      }
+      return account ? { ok, account } : { ok };
     } finally { await page.close().catch(() => {}); if (!wasOpen) await closeGemini(); }
   });
 }

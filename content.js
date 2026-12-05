@@ -32,6 +32,7 @@
   let expanded = false;
   let runningKey = null;
   let pendingCombinedNotes = null;
+  let returnToDrawer = false;
   /** cache key -> { id, info } of a summary that is paused because an AI model failed (see SUMMARY_PAUSED) */
   const pausedBy = new Map();
   /** cache key -> queue id of unfinished notes that can be resumed from their saved progress */
@@ -189,6 +190,10 @@
 
   function openPanel(key, title, offerPractice = false) {
     if (pendingCombinedNotes?.url === key) pendingCombinedNotes = null;
+    if (!drawer.hidden) {
+      returnToDrawer = true;
+      drawer.hidden = true;
+    }
     ptitle.textContent = title || cached.get(key)?.title || 'Notes';
     frame.src = `${chrome.runtime.getURL('results.html')}?key=${encodeURIComponent(key)}${offerPractice ? '&practice=1' : ''}`;
     panel.hidden = false;
@@ -271,6 +276,7 @@
   let drawerError = '';
   let combined = null;
   let refreshTimer = 0;
+  let rowMarkup = '';
   const STAGES = { fetch: 'FETCH', source: 'SOURCE', transcribe: 'LISTEN', scenes: 'SLIDES', ocr: 'OCR', vision: 'DIAGRAMS', extract: 'WATCH', upload: 'UPLOAD', processing: 'PROCESSING', frames: 'FRAMES', notes: 'NOTES', final: 'FINISH', done: 'DONE' };
 
   async function openDrawer(force) {
@@ -278,6 +284,7 @@
     panel.hidden = true;
     render();
     list.innerHTML = '<div class="msg lbl">Loading...</div>';
+    rowMarkup = '';
     try { course = await site.listLectures(force); drawerError = ''; } catch (e) { drawerError = e.message; }
     drawRows();
     refreshStates();
@@ -348,9 +355,13 @@
   function drawRows() {
     $('.dname').textContent = course?.name || '';
     $('.dcount').textContent = course ? `${course.lectures.length} videos` : '';
-    if (drawerError) { list.innerHTML = `<div class="msg err">${esc(drawerError)}</div>`; return; }
-    if (!course) { list.innerHTML = '<div class="msg lbl">Open a course page.</div>'; return; }
-    if (!course.lectures.length) { list.innerHTML = '<div class="msg lbl">No videos in this course.</div>'; return; }
+    if (drawerError || !course?.lectures.length) {
+      rowMarkup = '';
+      list.innerHTML = drawerError ? `<div class="msg err">${esc(drawerError)}</div>`
+        : `<div class="msg lbl">${course ? 'No videos in this course.' : 'Open a course page.'}</div>`;
+      showCount();
+      return;
+    }
     const scroll = list.scrollTop;
     let html = '';
     if (combined) {
@@ -368,8 +379,7 @@
       if (l.module !== lastMod) {
         // one click selects the whole week / module for bulk notes
         const all = course.lectures.filter((x) => x.module === l.module);
-        const on = all.length && all.every((x) => checked.has(x.url));
-        html += `<h3 class="mod"><label style="cursor:pointer;display:flex;gap:6px;align-items:center"><input type="checkbox" data-a="modchk" data-i="${i}" ${on ? 'checked' : ''} aria-label="Select this whole section">${esc(l.module)} <span class="lbl" style="font-weight:normal">(${all.length})</span>${moduleTags(all)}</label></h3>`;
+        html += `<h3 class="mod"><label style="cursor:pointer;display:flex;gap:6px;align-items:center"><input type="checkbox" data-a="modchk" data-i="${i}" aria-label="Select this whole section">${esc(l.module)} <span class="lbl" style="font-weight:normal">(${all.length})</span>${moduleTags(all)}</label></h3>`;
         lastMod = l.module; lastChap = null;
       }
       if (l.chapter && l.chapter !== lastChap) { html += `<h4 class="chap">${esc(l.chapter)}</h4>`; lastChap = l.chapter; }
@@ -377,7 +387,7 @@
       const st = states[l.url] || {};
       const busy = f.active || st.item?.status === 'queued';
       html += `<div class="row${f.active ? ' active' : ''}" data-i="${i}">
-        <input type="checkbox" data-a="chk" ${checked.has(l.url) ? 'checked' : ''} aria-label="Select">
+        <input type="checkbox" data-a="chk" data-i="${i}" aria-label="Select">
         <div class="rtitle">${esc(l.title)}<span class="rdur">${esc(l.duration)}</span></div>
         <div class="rstat">${f.tags.map((t) => `<span class="tag${t.on ? ' on' : ''}${t.bad ? ' bad' : ''}${t.good ? ' good' : ''}">${esc(t.t)}</span>`).join('')}</div>
         ${f.active ? stepBar(f.percent) + `<div class="rline">${esc(f.line)}</div>` + logLine(l.url) : ''}
@@ -389,9 +399,46 @@
         </div>
       </div>`;
     });
-    list.innerHTML = html;
-    list.scrollTop = scroll;
+    if (html !== rowMarkup) {
+      rowMarkup = html;
+      list.innerHTML = html;
+      list.scrollTop = scroll;
+    }
+    syncSelection();
+  }
+
+  function modulesFor(lecture) {
+    return course.lectures.filter(l => l.module === lecture.module);
+  }
+
+  function syncSelection() {
+    for (const input of list.querySelectorAll('[data-a="chk"], [data-a="modchk"]')) {
+      const lecture = course.lectures[Number(input.dataset.i)];
+      if (input.dataset.a === 'chk') input.checked = checked.has(lecture.url);
+      else {
+        const lectures = modulesFor(lecture);
+        const selected = lectures.filter(l => checked.has(l.url)).length;
+        input.checked = selected === lectures.length;
+        input.indeterminate = selected > 0 && !input.checked;
+      }
+    }
     showCount();
+  }
+
+  list.addEventListener('change', ({ target }) => {
+    const lecture = course?.lectures[Number(target.dataset.i)];
+    if (!lecture) return;
+    const lectures = target.dataset.a === 'modchk' ? modulesFor(lecture) : [lecture];
+    for (const { url } of lectures) {
+      if (target.checked) checked.add(url);
+      else checked.delete(url);
+    }
+    syncSelection();
+  });
+
+  function clearSubmitted(lectures) {
+    for (const { url } of lectures) checked.delete(url);
+    syncSelection();
   }
 
   /** "Summarize selected (N)": how many of the ticked videos still need notes. */
@@ -412,6 +459,7 @@
     if (!items.length) return;
     const r = await send({ type: 'ENQUEUE', items });
     drawerError = r?.error || '';
+    if (r?.ok && kind === 'summary') clearSubmitted(items);
     refreshStates();
     if (drawerError) drawRows();
   }
@@ -430,8 +478,10 @@
     const count = preview.batches.length;
     if (!confirm(`Create one combined PDF from ${count} writing ${count === 1 ? 'batch' : 'batches'}?\n\n${plan}`)) return;
     const r = await send(req);
-    if (r?.ready) openPanel(r.url, r.title, true);
-    else if (!r?.ok) fail(r?.error || 'Could not queue the combined notes.');
+    if (r?.ok) {
+      clearSubmitted(lectures);
+      if (r.ready) openPanel(r.url, r.title, true);
+    } else fail(r?.error || 'Could not queue the combined notes.');
     refreshStates();
   }
 
@@ -446,20 +496,23 @@
     else if (a === 'close') { expanded = false; render(); }
     else if (a === 'pclose') {
       if (pendingCombinedNotes) openPanel(pendingCombinedNotes.url, pendingCombinedNotes.title, true);
-      else { panel.hidden = true; frame.src = 'about:blank'; render(); }
+      else {
+        panel.hidden = true;
+        frame.src = 'about:blank';
+        if (returnToDrawer && onListRoute()) {
+          drawer.hidden = false;
+          refreshStates();
+        }
+        returnToDrawer = false;
+        render();
+      }
     }
     else if (a === 'dopen') openDrawer(false);
     else if (a === 'dclose') { drawer.hidden = true; render(); }
     else if (a === 'refresh') openDrawer(true);
-    else if (a === 'all') { course?.lectures.forEach((l) => checked.add(l.url)); drawRows(); }
-    else if (a === 'none') { checked.clear(); drawRows(); }
-    else if (a === 'chk') { const l = rowL(); if (l) el.checked ? checked.add(l.url) : checked.delete(l.url); drawRows(); }
-    else if (a === 'modchk') {
-      const mod = course?.lectures[Number(el.dataset.i)]?.module;
-      course?.lectures.filter((l) => l.module === mod).forEach((l) => (el.checked ? checked.add(l.url) : checked.delete(l.url)));
-      drawRows();
-    }
-    else if (a === 'newonly') { checked.clear(); course?.lectures.forEach((l) => { if (!states[l.url]?.summary) checked.add(l.url); }); drawRows(); }
+    else if (a === 'all') { course?.lectures.forEach((l) => checked.add(l.url)); syncSelection(); }
+    else if (a === 'none') { checked.clear(); syncSelection(); }
+    else if (a === 'newonly') { checked.clear(); course?.lectures.forEach((l) => { if (!states[l.url]?.notes) checked.add(l.url); }); syncSelection(); }
     else if (a === 'dlsel') enqueue('download', course.lectures.filter((l) => checked.has(l.url)));
     else if (a === 'sumsel') enqueue('summary', course.lectures.filter((l) => checked.has(l.url)));
     else if (a === 'combine') await combineSelected();
@@ -590,11 +643,14 @@
         pausedBy.delete(msg.url);
         cached.set(msg.url, { cached: true, title: msg.title });
         render();
+        if (!drawer.hidden) {
+          refreshStates();
+          break;
+        }
         if (msg.combined) {
           if (panel.hidden) openPanel(msg.url, msg.title, true);
           else pendingCombinedNotes = { url: msg.url, title: msg.title };
-          refreshStates();
-        } else if (current() && msg.url === keyOf(current())) { if (drawer.hidden) openPanel(msg.url, msg.title); }
+        } else if (current() && msg.url === keyOf(current())) openPanel(msg.url, msg.title);
         // The page moved on (e.g. YouTube autoplay went to the next video): still show the finished notes.
         else if (panel.hidden) openPanel(msg.url, msg.title);
         break;
@@ -652,7 +708,7 @@
     sources.clear();
     selectedId = null;
     showError('');
-    if (!onListRoute()) { course = null; checked.clear(); drawer.hidden = true; }
+    if (!onListRoute()) { course = null; checked.clear(); drawer.hidden = true; returnToDrawer = false; }
     render();
     setTimeout(scanAll, 600);
   }
