@@ -295,7 +295,8 @@
     refreshTimer = setTimeout(async () => {
       if (drawer.hidden || !course) return;
       const currentCourse = course;
-      const r = await send({ type: 'GET_STATES', courseId: course.id, course: course.name, urls: course.lectures.map((l) => l.url), titles: course.lectures.map((l) => l.title) });
+      const lectures = course.lectures.map(({ url, title, module, chapter }) => ({ url, title, module, chapter }));
+      const r = await send({ type: 'GET_STATES', courseId: course.id, course: course.name, lectures });
       if (r?.states && course === currentCourse) {
         states = r.states;
         combined = r.combined;
@@ -340,7 +341,7 @@
       if (st.notes) info.tags.push({ t: st.notes === 'combined' ? 'IN COMBINED NOTES \u2713' : 'NOTES MADE \u2713', good: true });
       if (st.unfinished === 'combined' && it?.status !== 'queued') info.tags.push({ t: 'UNFINISHED: COMBINED NOTES', bad: true });
       if (st.saved) info.tags.push({ t: 'SAVED' });
-      if (!st.saved && !st.notes && !st.unfinished && !it) info.tags.push({ t: 'NOT SAVED' });
+      if (states[l.url] && !st.saved && !st.notes && !st.unfinished && !it) info.tags.push({ t: 'NOT SAVED' });
     }
     return info;
   }
@@ -596,6 +597,7 @@
     }
     switch (msg?.type) {
       case 'VIDEO_FOUND': addNetworkVideo(msg.url); break;
+      case 'CONTENT_READY': reply?.({ ok: true }); break;
       case 'RESCAN': scanAll(); reply?.({ ok: true }); break;
       case 'QUEUE_CHANGED': refreshStates(); break;
       case 'DOWNLOAD_STATUS': {

@@ -3,7 +3,8 @@ globalThis.document = { createElement: () => ({ getContext: () => ({}) }) };
 globalThis.chrome = { runtime: { getURL: path => path } };
 globalThis.fetch = async () => { throw new Error('offline'); };
 
-const { planCombined, stitchCombined, runCombined } = await import('./lib/combined.js');
+const { planCombined } = await import('./lib/combined-plan.js');
+const { stitchCombined, runCombined } = await import('./lib/combined.js');
 const { addCombinedLectureList, combinedLectures, combinedNotesTitle, savedNotesTitle } = await import('./lib/common.js');
 const { runLocalPipeline, formatReferences } = await import('./lib/local-pipeline.js');
 const { getFrame, getResult, putResult, getDraft, putDraft, putFrame } = await import('./lib/db.js');

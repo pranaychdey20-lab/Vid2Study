@@ -9,8 +9,9 @@ import { loadSettings, settingsProblem, DEFAULT_SITES, isBridge } from './lib/se
 import { getResult, hasResult, listResultKeys, deleteDraft, deleteProgress, deleteLectureArtifacts, clearProcessingArtifacts } from './lib/db.js';
 import { log, tapConsole, useLocalStore, appendLog, deleteLectureLogs, clearActivityLog, clip } from './lib/log.js';
 import { pagePlayerCaptions, json3ToLines } from './lib/ytcaptions.js';
-import { planCombined } from './lib/combined.js';
+import { planCombined } from './lib/combined-plan.js';
 import { isResumable, interrupt, requeue, STOPPED_BY_USER } from './lib/queue-recovery.js';
+import { readCombinedCoverage, combinedCoverageFor } from './lib/lecture-coverage.js';
 
 tapConsole('service-worker');
 useLocalStore();
@@ -48,23 +49,55 @@ setupRules().catch(() => {});
 chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }).catch(() => {});
 
 // ---------- Which sites get the content script ----------
-/** Register the content script for the enabled sites only (never injected everywhere by default). */
-async function syncScripts() {
+const SCRIPT_ID = 'lh';
+let scriptSync = Promise.resolve();
+const sameList = (a, b) => a?.length === b.length && a.every((value, i) => value === b[i]);
+
+async function updateScripts() {
   const { enabled = true, sites = DEFAULT_SITES } = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
-  try { await chrome.scripting.unregisterContentScripts({ ids: ['lh'] }); } catch { /* none registered */ }
-  if (!enabled || !sites.length) return;
-  await chrome.scripting.registerContentScripts([{
-    id: 'lh',
-    matches: sites.flatMap((h) => [`https://${h}/*`, `http://${h}/*`]),
-    js: CONTENT_FILES,
-    runAt: 'document_idle',
-    persistAcrossSessions: true
-  }]);
+  const [current] = await chrome.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] });
+  if (!enabled || !sites.length) {
+    if (current) await chrome.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
+    return;
+  }
+  const matches = [...new Set(sites)].sort().flatMap(h => [`https://${h}/*`, `http://${h}/*`]);
+  if (current && sameList(current.matches?.toSorted(), matches.toSorted()) && sameList(current.js, CONTENT_FILES)
+      && current.runAt === 'document_idle' && current.persistAcrossSessions) return;
+  const script = { id: SCRIPT_ID, matches, js: CONTENT_FILES, runAt: 'document_idle', persistAcrossSessions: true };
+  if (current) await chrome.scripting.updateContentScripts([script]);
+  else await chrome.scripting.registerContentScripts([script]);
   log.info('setup', `Content script enabled for ${sites.length} site(s)`);
 }
-chrome.runtime.onInstalled.addListener(syncScripts);
-chrome.runtime.onStartup.addListener(syncScripts);
-chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.sites || ch.enabled)) syncScripts().catch(() => {}); });
+
+function syncScripts() {
+  scriptSync = scriptSync.then(updateScripts).catch(error => log.alert('setup', `Could not register automatic scanning: ${error.message}`));
+  return scriptSync;
+}
+
+async function ensureContentScript(tabId, url) {
+  if (!/^https?:\/\//.test(url || '')) return;
+  const { enabled, sites } = await chrome.storage.local.get({ enabled: true, sites: DEFAULT_SITES });
+  if (!enabled || !sites.includes(new URL(url).hostname)) return;
+  const ready = await chrome.tabs.sendMessage(tabId, { type: 'CONTENT_READY' }, { frameId: 0 }).catch(() => null);
+  if (!ready?.ok && (await chrome.tabs.get(tabId)).url === url) {
+    await chrome.scripting.executeScript({ target: { tabId }, files: CONTENT_FILES });
+  }
+}
+
+function checkOpenTabs() {
+  return chrome.tabs.query({ status: 'complete' }).then(tabs =>
+    Promise.allSettled(tabs.map(({ id, url }) => ensureContentScript(id, url))));
+}
+
+chrome.runtime.onInstalled.addListener(() => syncScripts().then(checkOpenTabs).catch(() => {}));
+chrome.runtime.onStartup.addListener(() => syncScripts().then(checkOpenTabs).catch(() => {}));
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && (ch.sites || ch.enabled)) syncScripts();
+});
+// A tab can finish loading before Chrome restores dynamic registrations on startup or extension reload.
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.status === 'complete') ensureContentScript(id, tab.url).catch(() => {});
+});
 
 
 // ---------- Detection via network ----------
@@ -329,7 +362,7 @@ async function discardItem(id) {
   return { ok: true };
 }
 
-/** Every combined note: its course and the videos in it (by URL; older ones only by title). Cached: results do not change often. */
+/** Cache each combined note's lecture metadata, without repeatedly reading its full text. */
 const combinedCache = new Map();
 async function combinedNotes() {
   const keys = (await listResultKeys()).filter((k) => typeof k === 'string' && k.startsWith('combined:') && !k.includes(':part:'));
@@ -338,9 +371,7 @@ async function combinedNotes() {
     if (combinedCache.has(k)) continue;
     const r = await getResult(k).catch(() => null);
     if (!r) continue;
-    const titles = new Set((r.frames || []).map((f) => f.sourceVideo).filter(Boolean));
-    for (const m of String(r.sourceRecord || '').matchAll(/^\d+:\d{2}(?::\d{2})?\u2013\d+:\d{2}(?::\d{2})? \u2014 (.+)$/gm)) titles.add(m[1].trim());
-    combinedCache.set(k, { course: r.course || '', urls: new Set(r.sourceUrls || []), titles });
+    combinedCache.set(k, readCombinedCoverage(r));
   }
   return combinedCache;
 }
@@ -468,12 +499,12 @@ async function findLocal(url) {
 }
 
 /** Per-lecture state for the drawer: file on disk? notes made (own or in combined notes)? unfinished? queue item? */
-async function getStates(urls, titles = [], course = '') {
+async function getStates(lectures, course) {
   const { downloads = {} } = await chrome.storage.local.get('downloads');
   const q = await getQueue();
-  const combined = [...(await combinedNotes()).values()];
+  const combined = combinedCoverageFor(lectures, course, [...(await combinedNotes()).values()]);
   const states = {};
-  for (const [i, url] of urls.entries()) {
+  for (const { url } of lectures) {
     let saved = false;
     if (downloads[url]) {
       const [d] = await chrome.downloads.search({ id: downloads[url].downloadId });
@@ -481,9 +512,8 @@ async function getStates(urls, titles = [], course = '') {
     }
     const items = q.items.filter((i) => i.url === url);
     const summary = await hasResult(url);
-    const inCombined = combined.some((c) => c.urls.has(url) || (!c.urls.size && course && c.course === course && titles[i] && c.titles.has(titles[i])));
     const unfinishedBatch = q.items.some((it) => it.batch && isResumable(it) && it.batch.some((g) => g.videos.some((v) => v.url === url)));
-    states[url] = { saved, summary, notes: summary ? 'own' : inCombined ? 'combined' : null,
+    states[url] = { saved, summary, notes: summary ? 'own' : combined.has(url) ? 'combined' : null,
       unfinished: isResumable(items[items.length - 1]) ? 'own' : unfinishedBatch ? 'combined' : null, item: items[items.length - 1] || null };
   }
   return states;
@@ -714,7 +744,8 @@ async function handle(msg, sender) {
     case 'GET_STATES': {
       await recoverStale();
       const items = (await getQueue()).items.filter(item => item.tabId === tabId || isResumable(item)); // unfinished jobs show in any tab
-      return { states: await getStates(msg.urls, msg.titles || [], String(msg.course || '')), combined: items.findLast(item => item.batch
+      const lectures = msg.lectures ?? (msg.urls || []).map((url, i) => ({ url, title: msg.titles?.[i] }));
+      return { states: await getStates(lectures, { id: msg.courseId, name: msg.course }), combined: items.findLast(item => item.batch
         && item.courseId === String(msg.courseId || '')) || null,
         liveJobs: items.filter(item => item.status === 'running').flatMap(item => liveJobs.get(item.id) || []) };
     }
