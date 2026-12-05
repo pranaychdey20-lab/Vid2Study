@@ -140,6 +140,8 @@ The writer adds an **Explanation** box immediately after an item the lecture lea
 
 **Order.** Options → Speech-to-text: the chosen service first, then **Fallbacks, in order** (add Groq again with another account's key as another provider to multiply the free limit), then the installed local transcribers. A rate limit or failure hands over at once, from the same minute (every 5 minutes of transcript is saved). The job pauses and asks only when all of them failed. Choose **None** to use only the local transcribers.
 
+Parakeet and the Rishi transcriber load their models only when audio reaches them. They try supported GPU acceleration and fall back to the CPU. Parakeet keeps the model between chunks of the same job and unloads it when the job finishes or is cancelled. The Rishi transcriber unloads after each chunk.
+
 **Local transcribers** (optional, need the local bridge below). **Install** first shows the download and disk size, then opens your system's folder dialog so you choose where it goes (any drive); the button then shows **Installed ✓**.
 
 | Transcriber | Languages | Download / disk | Speed and accuracy (4.4-min Indian-accented lecture clip) |

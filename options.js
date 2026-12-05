@@ -451,7 +451,7 @@ async function drawLocalStt() {
   if (!engines) { box.innerHTML = `<div class="hint">${esc(why)}</div><div class="row"><button type="button" data-a="sttRefresh">Check again</button></div>`; return; }
   box.innerHTML = engines.map((e, i) => {
     const busy = e.installing;
-    const line = e.ok ? `Installed \u2713 ${e.model}${e.device ? ` on the ${e.device}` : ''} · ${e.dir}${e.rishi ? ' (shared with the Rishi app)' : ''}`
+    const line = e.ok ? `Installed \u2713 ${e.model} · Loads on demand · ${e.dir}${e.rishi ? ' (shared with the Rishi app)' : ''}`
       : busy ? `${busy.step}${busy.percent != null ? ` ${busy.percent}%` : ''}... You can keep using this page.`
       : e.installError ? `Install failed: ${e.installError}`
       : e.install?.ok ? `Not installed. Download about ${gb(e.install.download)}, about ${gb(e.install.disk)} on disk.` : `Not installed. ${e.install?.detail || ''}`;

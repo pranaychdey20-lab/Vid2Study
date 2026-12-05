@@ -71,6 +71,7 @@ function send(res, status, body, origin) {
 }
 
 const geminiProgress = new Map();
+const stopBackends = () => Promise.allSettled([localStt.stop(), gemini?.closeGemini?.()]);
 const activeBackends = new Map();
 const signingIn = new Set();
 const loginBackends = {
@@ -95,7 +96,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && req.url === '/shutdown') {
       send(res, 200, { ok: true }, okOrigin);
-      setTimeout(async () => { await gemini?.closeGemini?.(); process.exit(0); }, 200);
+      setTimeout(async () => { await stopBackends(); process.exit(0); }, 200);
       return;
     }
     if (req.method === 'GET' && req.url === '/status/gemini') {
@@ -139,13 +140,22 @@ const server = createServer(async (req, res) => {
     }
     // ---- free local speech-to-text (localstt.mjs) ----
     if (req.method === 'GET' && req.url === '/stt/engines') return send(res, 200, { engines: localStt.engines() }, okOrigin);
+    if (req.method === 'POST' && req.url.startsWith('/stt/release?')) {
+      const session = new URL(req.url, 'http://localhost').searchParams.get('session');
+      if (!/^[a-f0-9-]{36}$/i.test(session || '')) return send(res, 400, { error: { message: 'Invalid transcription session.' } }, okOrigin);
+      await localStt.release(session);
+      return send(res, 200, { ok: true }, okOrigin);
+    }
     if (req.method === 'POST' && req.url.startsWith('/stt/transcribe')) {
       let size = 0; const chunks = [];
       for await (const c of req) { size += c.length; if (size > 40 * 1048576) return send(res, 413, { error: { message: 'Audio piece too large.' } }, okOrigin); chunks.push(c); }
       const ac = new AbortController();
       res.on('close', () => { if (!res.writableEnded) ac.abort(); });
       const q = new URL(req.url, 'http://x').searchParams;
-      return send(res, 200, await localStt.transcribe(q.get('engine') || '', Buffer.concat(chunks), { language: q.get('language') || 'en', signal: ac.signal }), okOrigin);
+      if (res.destroyed) ac.abort();
+      const session = q.get('session');
+      return send(res, 200, await localStt.transcribe(q.get('engine') || '', Buffer.concat(chunks),
+        { language: q.get('language') || 'en', signal: ac.signal, session: /^[a-f0-9-]{36}$/i.test(session || '') ? session : undefined }), okOrigin);
     }
     // ---- YouTube via yt-dlp (captions / audio / video without playing the video) ----
     if (req.method === 'GET' && req.url === '/youtube/status') return send(res, 200, yt.ytdlpStatus(), okOrigin);
@@ -260,4 +270,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`yt-dlp: ${y.path ? `${y.version || 'installed'} (refreshes itself weekly)` : 'downloaded on first YouTube use'}`);
   yt.startWeeklyUpdates();
 });
-process.on('SIGINT', async () => { await gemini?.closeGemini?.(); process.exit(0); });
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, async () => { await stopBackends(); process.exit(0); });
+}

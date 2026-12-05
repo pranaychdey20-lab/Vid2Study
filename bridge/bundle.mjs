@@ -13,7 +13,7 @@
  *   README.txt                  what is where
  * A zip would be the same thing in one file, but no model API accepts a zip: the CLI can open a folder, so that is what it gets.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -94,9 +94,13 @@ export function writeBundle({ attachments = [], images = [] }) {
   };
 }
 
-/** The text of notes.md, or '' when the CLI did not write it. */
+/** The answer the CLI wrote: notes.md, then notes-02.md, notes-03.md... joined in number order. '' when it wrote none. */
 export function readNotes(bundle) {
-  try { return existsSync(bundle.notesPath) ? readFileSync(bundle.notesPath, 'utf8') : ''; } catch { return ''; }
+  try {
+    const parts = readdirSync(bundle.dir).map(name => ({ name, m: /^notes(?:-(\d+))?\.md$/.exec(name) })).filter(x => x.m)
+      .sort((a, b) => Number(a.m[1] || 1) - Number(b.m[1] || 1)).map(x => readFileSync(join(bundle.dir, x.name), 'utf8'));
+    return parts.map((text, i) => (i < parts.length - 1 && !text.endsWith('\n') ? text + '\n' : text)).join('');
+  } catch { return ''; }
 }
 
 /** The instruction lines added to the prompt in bundle mode. */
@@ -106,5 +110,5 @@ export function bundleInstructions({ files, imageCount }) {
 FILES (bundle mode): the lecture evidence the instructions above call "attached" or "listed" is NOT in this message. It is in the current folder:
 ${files.filter(f => f !== 'README.txt').map(f => '- ' + f).join('\n')}
 ${files.some(f => f.startsWith('data/')) ? 'Read EVERY file in data/ completely with the Read tool before writing (files ending -part01, -part02... are one document, in order). ' : ''}${imageCount ? `Open EVERY one of the ${imageCount} pictures in frames/ with the Read tool and judge it from what you see (frames/image-1 is "Image 1" in the instructions above, and so on; a name ending in _F12 is the frame labelled F12, one ending in _assignment-image-3 is "Assignment image 3").` : ''}
-Then write the COMPLETE answer, exactly as the instructions above ask for it in a reply (every marker, every required final line), to notes.md in the current folder with the Write tool, as ONE file written in one go (the file holds only that answer, also when it is JSON). Finally reply with the single word DONE. Do not put the answer in your reply.`;
+Then write the COMPLETE answer, exactly as the instructions above ask for it in a reply (every marker, every required final line), to notes.md in the current folder with the Write tool (the file holds only that answer). A long answer must not be squeezed or shortened to fit one write: split it at line ends into several files, each at most about 30,000 characters and written with its own Write call: notes.md, then notes-02.md, notes-03.md and so on. They are joined in that order, so repeat nothing between them. A JSON answer is one file. Finally reply with the single word DONE. Do not put the answer in your reply.`;
 }

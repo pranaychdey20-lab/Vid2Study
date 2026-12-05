@@ -8,7 +8,9 @@ import onnx_asr
 
 ort.set_default_logger_severity(3)  # no per-node placement warnings
 available = ort.get_available_providers()
-wanted = [p for p in ('DmlExecutionProvider', 'CoreMLExecutionProvider') if p in available]
+wanted = [] if sys.argv[2:] == ['cpu'] else [
+    p for p in ('CUDAExecutionProvider', 'DmlExecutionProvider', 'CoreMLExecutionProvider') if p in available
+]
 model = None
 for provider in wanted + ['CPUExecutionProvider']:
     try:

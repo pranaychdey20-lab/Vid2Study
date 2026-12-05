@@ -189,4 +189,13 @@ const parts = inParts('data/transcript.md', long);
 assert.ok(parts.length > 3 && parts.every(([, text]) => text.length <= 60001));
 assert.equal(parts[0][0], 'data/transcript-part01.md');
 assert.equal(parts.map(([, text]) => text).join('').trimEnd(), long);
+// ---- an answer written as several files comes back as one, in number order
+const { writeBundle, readNotes } = await import('./bridge/bundle.mjs');
+const { writeFileSync } = await import('node:fs');
+const { join } = await import('node:path');
+const bundle = writeBundle({ attachments: [{ name: 'notes.md', text: 'x' }] });
+try {
+  for (const [name, text] of [['notes-10.md', '=== END'], ['notes.md', '=== VIDEO 1'], ['notes-02.md', 'NOTHING_MISSING\n']]) writeFileSync(join(bundle.dir, name), text);
+  assert.equal(readNotes(bundle), '=== VIDEO 1\nNOTHING_MISSING\n=== END');
+} finally { bundle.cleanup(); }
 console.log('quality ok');
